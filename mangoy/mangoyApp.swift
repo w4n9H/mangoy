@@ -34,8 +34,10 @@ struct MangoYApp: App {
                     .keyboardShortcut("z", modifiers: [.command, .shift])
                     .disabled(!model.canRedo || model.editingBlock != nil)
             }
-            CommandGroup(after: .newItem) {
+            // ⌘N 被系统「New」占着（它会开新窗口，我们不支持多窗口），整组换掉
+            CommandGroup(replacing: .newItem) {
                 Button("新建画布") { model.newCanvas() }
+                    .keyboardShortcut("n", modifiers: .command)
                 Button("新建文本块") { model.addBlock(at: centerOfCanvas) }
                     .keyboardShortcut("t", modifiers: [.command, .shift])
                     .disabled(model.canvas == nil)
@@ -44,6 +46,16 @@ struct MangoYApp: App {
                 }
                 .keyboardShortcut("d", modifiers: .command)
                 .disabled(model.canvas == nil)
+            }
+            // 系统「全选」占着 ⌘A 且优先，只能整组替换掉 pasteboard 才能拿到这个键。
+            // 代价：菜单栏不再有剪切/复制/粘贴项；块内编辑时这三个键仍由 NSTextView 自己处理。
+            CommandGroup(replacing: .pasteboard) {
+                Button("全选块") { model.selectAll() }
+                    .keyboardShortcut("a", modifiers: .command)
+                    .disabled(model.canvas == nil)
+                Button("在画布内查找") { model.openFind() }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .disabled(model.canvas == nil)
             }
             CommandMenu("画布") {
                 Button("适应内容") { model.fit() }

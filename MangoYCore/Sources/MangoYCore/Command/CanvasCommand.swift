@@ -78,6 +78,17 @@ public enum Notice: Hashable, Sendable {
     case canvasSizeClamped(from: Size, to: Size)
 }
 
+extension Notice: CustomStringConvertible {
+    public var description: String {
+        switch self {
+        case .textTruncated(_, let kept):
+            return "正文超过 \(CanvasDefaults.maxBlockText) 字，已截断到 \(kept) 字"
+        case .canvasSizeClamped(let from, let to):
+            return "画布尺寸 \(Int(from.width))×\(Int(from.height)) 超出范围，已调整为 \(Int(to.width))×\(Int(to.height))"
+        }
+    }
+}
+
 /// 一次操作的原子结果：变更集 + 新建对象 ID（若有）+ 提示。
 public struct ApplyResult: Sendable {
     public let changeSet: ChangeSet

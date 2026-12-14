@@ -12,8 +12,7 @@ struct RelationLayer: View {
         let relations = model.relations()
 
         ZStack(alignment: .topLeading) {
-            SwiftUI.Canvas { context, _ in
-                for relation in relations {
+            SwiftUI.Canvas { context, _ in                for relation in relations {
                     guard let from = blocks.first(where: { $0.id == relation.from }),
                           let to = blocks.first(where: { $0.id == relation.to })
                     else { continue }
@@ -50,6 +49,10 @@ struct RelationLayer: View {
                     )
                 }
             }
+            // Canvas 会吃掉落在画布空白处的一切点击——不给它关掉命中测试，
+            // 框选/双击加块/平移三个手势全都收不到事件（P1.6 走查才发现）。
+            // 标签胶囊是独立子视图，仍然可点。
+            .allowsHitTesting(false)
 
             ForEach(relations) { relation in
                 if let pill = pillPoint(for: relation, in: blocks) {
@@ -59,7 +62,6 @@ struct RelationLayer: View {
             }
         }
     }
-
     // MARK: - 几何
 
     private func center(of block: Block) -> CGPoint {

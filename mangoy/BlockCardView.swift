@@ -48,6 +48,33 @@ struct BlockCardView: View {
             .onHover { hovering = $0 }
     }
 
+    // MARK: - 块菜单
+
+    private var moreMenu: some View {
+        Menu {
+            Button("查看来源…") {}
+                .disabled(true)
+                .help("P2 开放：块会带上 Agent 抓取的来源")
+            Divider()
+            Button("移到未分组") {
+                model.apply(.setGroup(blocks: [block.id], group: nil))
+            }
+            .disabled(block.groupID == nil)
+            Button("删除块", role: .destructive) {
+                model.selection = [block.id]
+                model.deleteSelection()
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 10 * zoom))
+                .foregroundStyle(.secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .frame(width: 18 * zoom)
+        .fixedSize()
+    }
+
     // MARK: - 拉关系
 
     /// 悬停时右边缘出现连接点，拖到另一个块上松手 → 弹语义标签选择。
@@ -93,6 +120,9 @@ struct BlockCardView: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
+                    if hovering && !isEditing {
+                        moreMenu
+                    }
                 }
 
                 if isEditing {

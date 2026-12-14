@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import MangoYCore
 
@@ -9,6 +10,15 @@ struct CanvasPane: View {
     @State private var tagEditorOpen = false
     @State private var tagDraft = ""
     @State private var linkIsBidirectional = false
+    /// 框选矩形（board 坐标，即已乘过 zoom）
+    @State private var marquee: CGRect?
+    /// 空格按住 = 平移模式（P1 §7.2：空白拖是框选，空格+拖才是平移）
+    @State private var spaceHeld = false
+    @State private var keyMonitor: Any?
+    @State private var scrollMonitor: Any?
+    /// 画布视口在窗口坐标系里的位置（SwiftUI .global，原点左上）——滚轮只在画布里生效
+    @State private var paneFrame: CGRect = .zero
+    @FocusState private var findFocused: Bool
 
     var body: some View {
         GeometryReader { proxy in
@@ -26,6 +36,20 @@ struct CanvasPane: View {
                     emptyState
                 }
 
+                if model.canvas != nil, model.blocks.isEmpty {
+                    // 有画布但没块：这里不该出现 P2 的三入口，只教"怎么手动加第一个块"
+                    VStack(spacing: 8) {
+                        Text("双击空白处加一个块")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("或按 ⇧⌘T 新建文本块 · 拖块右下角改大小 · 悬停块右边缘拖线连关系")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(18)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    .allowsHitTesting(false)
+                }
+
                 if let pending = model.pendingLink {
                     linkPicker(pending)
                 }
@@ -41,9 +65,12 @@ struct CanvasPane: View {
 
                 if let canvas = model.canvas {
                     VStack {
-                        HStack {
+                        HStack(alignment: .top) {
                             header(canvas)
                             Spacer()
+                            if model.findActive {
+                                findBar
+                            }
                         }
                         Spacer()
                     }
@@ -53,10 +80,19 @@ struct CanvasPane: View {
             .clipped()
             .onAppear {
                 model.viewport = proxy.size
+                paneFrame = proxy.frame(in: .global)
                 fitIfNeeded()
+                installInputMonitors()
+            }
+            .onDisappear {
+                if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+                if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+                keyMonitor = nil
+                scrollMonitor = nil
             }
             .onChange(of: proxy.size) { _, size in
                 model.viewport = size
+                paneFrame = proxy.frame(in: .global)
                 fitIfNeeded()
             }
         }
@@ -69,6 +105,19 @@ struct CanvasPane: View {
         let height = canvas.size.height * model.zoom
 
         return ZStack(alignment: .topLeading) {
+            // 手势必须放在 ZStack **内部**的第一层：挂到 .background 上时它其实收不到
+            // 画布空白处的点击（.background 的内容不参与命中测试，加 contentShape 也不够）。
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(backgroundGesture)
+                .onTapGesture(count: 2) {
+                    model.addBlock(at: CGPoint(x: canvas.size.width / 2, y: canvas.size.height / 2))
+                }
+                .onTapGesture {
+                    model.clearSelection()
+                    model.selectedRelation = nil
+                }
+
             Rectangle()
                 .fill(Color(nsColor: .textBackgroundColor))
                 .overlay(
@@ -79,6 +128,8 @@ struct CanvasPane: View {
                             lineWidth: 1.5
                         )
                 )
+                // 白底只是个色块：别让它参与命中测试，否则下面那层手势一个都收不到
+                .allowsHitTesting(false)
 
             // 关系线在块下面：线压过卡片很难看
             RelationLayer(canvasID: canvas.id)
@@ -86,23 +137,61 @@ struct CanvasPane: View {
             ForEach(model.blocks) { block in
                 BlockCardView(block: block)
             }
+
+            if let rect = marquee {
+                Rectangle()
+                    .fill(Color.accentColor.opacity(0.08))
+                    .overlay(Rectangle().strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1))
+                    .frame(width: rect.width, height: rect.height)
+                    .offset(x: rect.minX, y: rect.minY)
+                    .allowsHitTesting(false)
+            }
         }
         .frame(width: width, height: height, alignment: .topLeading)
         .coordinateSpace(name: "board")
-        .background(
-            Color.clear
-                .contentShape(Rectangle())
-                .gesture(panGesture)
-                .onTapGesture(count: 2) {
-                    model.addBlock(at: CGPoint(x: canvas.size.width / 2, y: canvas.size.height / 2))
-                }
-                .onTapGesture {
-                    model.clearSelection()
-                    model.selectedRelation = nil
-                }
-        )
         .offset(model.pan)
         .simultaneousGesture(magnifyGesture)
+    }
+
+    /// 空白处拖 = 框选；按住空格拖 = 平移（P1 §7.2）。
+    private var backgroundGesture: some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .named("board"))
+            .onChanged { value in
+                if spaceHeld {
+                    if panBase == nil { panBase = model.pan }
+                    guard let base = panBase else { return }
+                    model.pan = CGSize(
+                        width: base.width + value.translation.width,
+                        height: base.height + value.translation.height
+                    )
+                } else {
+                    let rect = CGRect(
+                        x: min(value.startLocation.x, value.location.x),
+                        y: min(value.startLocation.y, value.location.y),
+                        width: abs(value.location.x - value.startLocation.x),
+                        height: abs(value.location.y - value.startLocation.y)
+                    )
+                    marquee = rect
+                }
+            }
+            .onEnded { _ in
+                panBase = nil
+                guard let rect = marquee, !spaceHeld else {
+                    marquee = nil
+                    return
+                }
+                let canvasRect = CGRect(
+                    x: rect.minX / model.zoom,
+                    y: rect.minY / model.zoom,
+                    width: rect.width / model.zoom,
+                    height: rect.height / model.zoom
+                )
+                model.select(
+                    inCanvasRect: canvasRect,
+                    extend: NSEvent.modifierFlags.contains(.shift)
+                )
+                marquee = nil
+            }
     }
 
     private func fitIfNeeded() {
@@ -111,17 +200,47 @@ struct CanvasPane: View {
         model.needsInitialFit = false
     }
 
-    private var panGesture: some Gesture {
-        DragGesture(minimumDistance: 3)
-            .onChanged { value in
-                if panBase == nil { panBase = model.pan }
-                guard let base = panBase else { return }
-                model.pan = CGSize(
-                    width: base.width + value.translation.width,
-                    height: base.height + value.translation.height
-                )
+    /// 空格（平移模式）与滚轮（平移/缩放）。
+    /// 滚轮没有 SwiftUI 手势，而挂 NSView 截 scrollWheel 会把 mouseDown 一起吃掉（试过，框选直接废掉），
+    /// 所以改成窗口级监听 + "鼠标是否在画布视口内"判断，别的一律放行。
+    private func installInputMonitors() {
+        if keyMonitor == nil {
+            // **不吞事件**（return event）：块内编辑时空格还是要能打出来
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
+                guard event.keyCode == 49, model.editingBlock == nil else { return event }
+                if event.type == .keyDown {
+                    if !event.isARepeat { spaceHeld = true }
+                } else {
+                    spaceHeld = false
+                }
+                return event
             }
-            .onEnded { _ in panBase = nil }
+        }
+        if scrollMonitor == nil {
+            scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { event in
+                guard let window = event.window, window == NSApp.keyWindow,
+                      let content = window.contentView, paneFrame.width > 0
+                else { return event }
+                // AppKit 窗口坐标原点在左下，SwiftUI 的 .global 在左上
+                let flipped = CGPoint(
+                    x: event.locationInWindow.x,
+                    y: content.bounds.height - event.locationInWindow.y
+                )
+                guard paneFrame.contains(flipped) else { return event }
+
+                let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 8
+                let local = CGPoint(x: flipped.x - paneFrame.minX, y: flipped.y - paneFrame.minY)
+                if event.modifierFlags.contains(.command) {
+                    model.zoomBy(factor: 1 + event.scrollingDeltaY * scale / 900, anchor: local)
+                } else {
+                    model.pan = CGSize(
+                        width: model.pan.width + event.scrollingDeltaX * scale,
+                        height: model.pan.height + event.scrollingDeltaY * scale
+                    )
+                }
+                return nil
+            }
+        }
     }
 
     private var magnifyGesture: some Gesture {
@@ -162,6 +281,46 @@ struct CanvasPane: View {
     }
 
     // MARK: - 部件
+
+    // MARK: - 画布内查找
+
+    private var findBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            TextField("在画布内查找", text: $model.findQuery)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .frame(width: 130)
+                .focused($findFocused)
+                .onSubmit { model.findStep(1) }
+                .onExitCommand { model.closeFind() }
+                .onChange(of: model.findQuery) { _, _ in model.refreshFind(reset: true) }
+            Text(countLabel)
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(.secondary)
+            Button { model.findStep(-1) } label: { Image(systemName: "chevron.up").font(.system(size: 9)) }
+                .buttonStyle(.borderless)
+                .disabled(model.findMatches.isEmpty)
+            Button { model.findStep(1) } label: { Image(systemName: "chevron.down").font(.system(size: 9)) }
+                .buttonStyle(.borderless)
+                .disabled(model.findMatches.isEmpty)
+            Button { model.closeFind() } label: { Image(systemName: "xmark").font(.system(size: 9)) }
+                .buttonStyle(.borderless)
+                .help("关闭查找（Esc）")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .onAppear { findFocused = true }
+    }
+
+    private var countLabel: String {
+        if model.findQuery.trimmingCharacters(in: .whitespaces).isEmpty { return "—" }
+        guard !model.findMatches.isEmpty else { return "无" }
+        return "\(model.findCursor + 1)/\(model.findMatches.count)"
+    }
 
     private func header(_ canvas: CanvasModel) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -217,8 +376,7 @@ struct CanvasPane: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private var tagEditor: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private var tagEditor: some View {        VStack(alignment: .leading, spacing: 8) {
             Text("标签（逗号分隔，同名自动复用）")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)

@@ -26,6 +26,19 @@ struct RootView: View {
             NSApp.activate(ignoringOtherApps: true)
             #endif
         }
+        .overlay(alignment: .bottom) {
+            Text(model.noticeMessage ?? " ")
+                .font(.system(size: 11))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(.thickMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+                .padding(.bottom, 16)
+                .opacity(model.noticeMessage == nil ? 0 : 1)
+                .animation(.easeInOut(duration: 0.18), value: model.noticeMessage)
+                .allowsHitTesting(false)
+        }
         .alert(
             "注意",
             isPresented: Binding(

@@ -28,6 +28,11 @@ final class WorkspaceModel: ObservableObject {
     @Published var pendingLink: PendingLink?
     /// 拖动时撞到画布边界 → 画布描边变高亮（P1 §7.2 的"轻提示"）
     @Published var atBoundary = false
+    /// 画布内查找（⌘F）。P1 只做标题与正文字符串匹配，分词/模糊留 P4 与 FTS5 一起。
+    @Published var findActive = false
+    @Published var findQuery = ""
+    @Published private(set) var findMatches: [BlockID] = []
+    @Published private(set) var findCursor = 0
     /// 由 CanvasPane 上报，供"适应内容"用
     @Published var viewport: CGSize = .zero
     /// 首次进入画布时自动"适应内容"一次（2400×1600 在 100% 下塞不进任何窗口）
@@ -55,8 +60,43 @@ final class WorkspaceModel: ObservableObject {
     var blocks: [Block] { selectedCanvas.map { store.blocks(in: $0) } ?? [] }
     var selectedBlocks: [Block] { blocks.filter { selection.contains($0.id) } }
 
-    func zoomIn() { zoom = min(4, zoom * 1.25) }
-    func zoomOut() { zoom = max(0.25, zoom / 1.25) }
+    func zoomIn() { zoomBy(factor: 1.25) }
+    func zoomOut() { zoomBy(factor: 1 / 1.25) }
+
+    /// 连续缩放（按比例，不是按档）。`anchor` 是视口坐标里的锚点：
+    /// 鼠标指着的那个画布内容点缩放前后不动，否则 ⌘滚轮会像"甩"画面。
+    func zoomBy(factor: CGFloat, anchor: CGPoint? = nil) {
+        guard zoom > 0, factor > 0 else { return }
+        let target = min(4, max(0.25, zoom * factor))
+        guard target != zoom else { return }
+        if let anchor {
+            let canvasPoint = CGPoint(
+                x: (anchor.x - pan.width) / zoom,
+                y: (anchor.y - pan.height) / zoom
+            )
+            pan = CGSize(
+                width: anchor.x - canvasPoint.x * target,
+                height: anchor.y - canvasPoint.y * target
+            )
+        } else {
+            zoomByCentered(factor: factor, target: target)
+        }
+        zoom = target
+    }
+
+    /// 没有锚点时（按钮/快捷键）以视口中心为锚
+    private func zoomByCentered(factor: CGFloat, target: CGFloat) {
+        guard viewport.width > 0 else { return }
+        let anchor = CGPoint(x: viewport.width / 2, y: viewport.height / 2)
+        let canvasPoint = CGPoint(
+            x: (anchor.x - pan.width) / zoom,
+            y: (anchor.y - pan.height) / zoom
+        )
+        pan = CGSize(
+            width: anchor.x - canvasPoint.x * target,
+            height: anchor.y - canvasPoint.y * target
+        )
+    }
 
     /// 100% 且对准内容——否则 ⌘1 后落在画布左上角的空白区，像内容丢了
     func zoomReset() {
@@ -96,9 +136,13 @@ final class WorkspaceModel: ObservableObject {
         // 按**内容范围**适应，不是按整张 2400×1600 适应 —— 后者会把四个块塞进 41% 的缩略图。
         // 内容铺满视口后，白板本身仍大于视口，于是画布天然平铺、四周不露底。
         guard let content = contentBounds else {
-            let scale = max(0.25, min(1, min(viewport.width / canvas.size.width, viewport.height / canvas.size.height)))
-            zoom = scale
-            centerContent()
+            // 空画布没有"内容"可适应：直接 100%，画布中心对准视口中心。
+            // （按 2400×1600 装进视口会得到 33% + "预览态"，新画布一开就是只读，很怪）
+            zoom = 1
+            pan = CGSize(
+                width: (viewport.width - canvas.size.width) / 2,
+                height: (viewport.height - canvas.size.height) / 2
+            )
             return
         }
 
@@ -119,6 +163,12 @@ final class WorkspaceModel: ObservableObject {
         do {
             let result = try store.apply(command)
             revision += 1
+            // 提示不能丢：块数到 180、正文被截断、尺寸被夹都靠它说话
+            if let notice = result.notices.first {
+                flash(notice.description)
+            } else if store.lastPersistenceError != nil {
+                flash(store.lastPersistenceError ?? "")
+            }
             return result.newID
         } catch let error as CommandError {
             errorMessage = error.description
@@ -126,6 +176,22 @@ final class WorkspaceModel: ObservableObject {
         } catch {
             errorMessage = "\(error)"
             return nil
+        }
+    }
+
+    // MARK: - 一次性提示（3 秒自动消失，不打断操作）
+
+    @Published var noticeMessage: String?
+    private var noticeTask: Task<Void, Never>?
+
+    func flash(_ text: String) {
+        guard !text.isEmpty else { return }
+        noticeMessage = text
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.noticeMessage = nil
         }
     }
 
@@ -157,6 +223,87 @@ final class WorkspaceModel: ObservableObject {
         editingBlock = nil
     }
 
+    /// 框选：与矩形相交就算选中（不用完全包住——包住的要求在拖小块时很别扭）。
+    func select(inCanvasRect rect: CGRect, extend: Bool) {
+        let hits = blocks
+            .filter { block in
+                CGRect(
+                    x: block.frame.x, y: block.frame.y,
+                    width: block.frame.width, height: block.frame.height
+                ).intersects(rect)
+            }
+            .map(\.id)
+        if extend {
+            selection.formUnion(hits)
+        } else {
+            selection = Set(hits)
+        }
+        editingBlock = nil
+        selectedRelation = nil
+    }
+
+    func selectAll() {
+        guard !blocks.isEmpty else { return }
+        selection = Set(blocks.map(\.id))
+        editingBlock = nil
+    }
+
+    // MARK: - 画布内查找
+
+    func openFind() {
+        guard canvas != nil else { return }
+        findActive = true
+        refreshFind(reset: true)
+    }
+
+    func closeFind() {
+        findActive = false
+        findQuery = ""
+        findMatches = []
+        findCursor = 0
+    }
+
+    func refreshFind(reset: Bool = false) {
+        let keyword = findQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else {
+            findMatches = []
+            findCursor = 0
+            return
+        }
+        findMatches = blocks.filter { block in
+            (block.title ?? "").localizedCaseInsensitiveContains(keyword)
+                || block.text.localizedCaseInsensitiveContains(keyword)
+        }.map(\.id)
+        if reset { findCursor = 0 }
+        findCursor = findMatches.isEmpty ? 0 : min(findCursor, findMatches.count - 1)
+        focusCurrentMatch()
+    }
+
+    func findStep(_ delta: Int) {
+        guard !findMatches.isEmpty else { return }
+        let count = findMatches.count
+        findCursor = ((findCursor + delta) % count + count) % count
+        focusCurrentMatch()
+    }
+
+    private func focusCurrentMatch() {
+        guard findMatches.indices.contains(findCursor) else { return }
+        let id = findMatches[findCursor]
+        selection = [id]
+        editingBlock = nil
+        selectedRelation = nil
+        centerOn(id)
+    }
+
+    /// 把某个块摆到视口中心（⌘F 命中后跳过去）
+    func centerOn(_ blockID: BlockID) {
+        guard let block = block(blockID) else { return }
+        pan = CGSize(
+            width: viewport.width / 2 - (block.frame.x + block.frame.width / 2) * zoom,
+            height: viewport.height / 2 - (block.frame.y + block.frame.height / 2) * zoom
+        )
+    }
+
     func clearSelection() {
         selection = []
         editingBlock = nil
@@ -176,6 +323,10 @@ final class WorkspaceModel: ObservableObject {
         if let id = apply(.addBlock(canvas: canvas.id, kind: .text, frame: frame, title: nil, text: "", source: nil)) {
             selection = [BlockID(raw: id)]
             editingBlock = BlockID(raw: id)
+            // 180 块的告警只报一次：跨过去那一刻说一句，之后每次加块都念就成了噪音
+            if blocks.count == CanvasDefaults.blockWarnAt {
+                flash("画布块数到 \(CanvasDefaults.blockWarnAt) 了（上限 \(CanvasDefaults.blockLimit)），再往上会明显变慢")
+            }
         }
     }
 
