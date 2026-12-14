@@ -95,6 +95,14 @@ struct CanvasPane: View {
                 paneFrame = proxy.frame(in: .global)
                 fitIfNeeded()
             }
+            // 换画布必须重新适应：`open()` 只把 needsInitialFit 置 true，没有这个 onChange
+            // 就没人消费它 —— 视口还停在上一张画布的 pan 上，新画布的块全在视口外，
+            // 点列表看起来"什么都没发生"（boss 报的"画布列表选择不了"就是这个）。
+            .onChange(of: model.selectedCanvas) { _, current in
+                guard current != nil else { return }
+                model.fit()
+                model.needsInitialFit = false
+            }
         }
     }
 

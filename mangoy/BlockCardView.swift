@@ -200,7 +200,7 @@ struct BlockCardView: View {
                         .background(Color.clear)
                 )
         } else if block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            Text("双击编辑 · 支持 # 标题 / - 列表 / **粗** / `代码`")
+            Text("双击编辑 · 支持 # 标题 / - 列表 / **粗** / 行内代码")
                 .font(.system(size: fontSize * 0.92))
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity, alignment: .leading)

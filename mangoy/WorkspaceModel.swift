@@ -207,6 +207,7 @@ final class WorkspaceModel: ObservableObject {
         let index = store.canvases(includingArchived: true).count + 1
         if let id = apply(.createCanvas(title: "画布 \(index)", size: Size(CanvasDefaults.size))) {
             selectedCanvas = CanvasID(raw: id)
+            needsInitialFit = true
             selection = []
             editingBlock = nil
         }
