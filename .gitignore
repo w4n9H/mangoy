@@ -1,62 +1,26 @@
-# Xcode
-#
-# gitignore contributors: remember to update Global/Xcode.gitignore, Objective-C.gitignore & Swift.gitignore
-
-## User settings
+# Xcode 用户态（每台机器不同，进库只会互相覆盖）
 xcuserdata/
-
-## Obj-C/Swift specific
 *.hmap
-
-## App packaging
-*.ipa
-*.dSYM.zip
 *.dSYM
+*.dSYM.zip
+*.ipa
 
-## Playgrounds
-timeline.xctimeline
-playground.xcworkspace
-
-# Swift Package Manager
-#
-# Add this line if you want to avoid checking in source code from Swift Package Manager dependencies.
-# Packages/
-# Package.pins
-# Package.resolved
-# *.xcodeproj
-#
-# Xcode automatically generates this directory with a .xcworkspacedata file and xcuserdata
-# hence it is not needed unless you have added a package configuration file to your project
-# .swiftpm
-
+# SwiftPM
 .build/
+.swiftpm/
 
-# CocoaPods
-#
-# We recommend against adding the Pods directory to your .gitignore. However
-# you should judge for yourself, the pros and cons are mentioned at:
-# https://guides.cocoapods.org/using/using-cocoapods.html#should-i-check-the-pods-directory-into-source-control
-#
-# Pods/
-#
-# Add this line if you want to avoid checking in source code from the Xcode workspace
-# *.xcworkspace
+# 构建产物
+build/
+DerivedData/
+# xcodebuild -derivedDataPath out 的老习惯产物；scripts/gate.sh 默认落 /tmp，这条是兜底
+out/
 
-# Carthage
-#
-# Add this line if you want to avoid checking in source code from Carthage dependencies.
-# Carthage/Checkouts
+# 本地工作态（不进库）
+# .workbuddy = 项目记忆 + Agent 工作目录，属于本机，不是项目源码
+.workbuddy/
+# Python 缓存（scripts 下的文档工具会留）
+__pycache__/
+*.pyc
 
-Carthage/Build/
-
-# fastlane
-#
-# It is recommended to not store the screenshots in the git repo.
-# Instead, use fastlane to re-generate the screenshots whenever they are needed.
-# For more information about the recommended setup visit:
-# https://docs.fastlane.tools/best-practices/source-control/#source-control
-
-fastlane/report.xml
-fastlane/Preview.html
-fastlane/screenshots/**/*.png
-fastlane/test_output
+# macOS
+.DS_Store
