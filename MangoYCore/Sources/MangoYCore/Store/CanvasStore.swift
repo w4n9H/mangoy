@@ -9,8 +9,17 @@ import Foundation
 @MainActor
 public final class CanvasStore {
     public private(set) var state = CanvasState()
-    /// 每张画布一条事件流。P1.5 会把它落到 `~/.mangoy/canvases/<id>/events.jsonl`。
+    /// 每张画布一条事件流（内存镜像）。真相在 `EventLog` 的 JSONL 里，这里只是为撤销/重放留在手边。
     public private(set) var journal: [CanvasID: [Event]] = [:]
+
+    /// 启动时的一致性检查结果，UI 要挑 `recoveredFromProjection` 这类说出来。
+    public private(set) var bootIssues: [BootstrapIssue] = []
+    /// 最后一次落盘失败的原因。**不吞**：写盘失败只记下来，内存里的编辑照常进行，
+    /// 下次启动会靠 `last_seq` 落后自动补——但用户有权知道。
+    public private(set) var lastPersistenceError: String?
+
+    private var log: EventLog?
+    private var projection: Projection?
 
     private var undoneChanges: [CanvasID: Set<UUID>] = [:]
     private var undoStacks: [CanvasID: [UUID]] = [:]
@@ -18,7 +27,129 @@ public final class CanvasStore {
 
     /// nonisolated：构造不碰任何隔离状态，但**默认参数是在非隔离上下文求值的**，
     /// 不标这个的话 `WorkspaceModel(store: CanvasStore())` 的默认值会编不过。
+    /// 无参构造 = 纯内存（测试与演示用），不落盘。
     nonisolated public init() {}
+
+    // MARK: - 启动
+
+    /// 打开持久化存储并把磁盘上的状态装回来。
+    public static func open(_ config: PersistenceConfig = .standard) throws -> CanvasStore {
+        let store = CanvasStore()
+        let log = EventLog(root: config.logRoot)
+        let projection = try Projection(databaseURL: config.databaseURL)
+        store.log = log
+        store.projection = projection
+        try store.restore(log: log, projection: projection)
+        return store
+    }
+
+    /// 启动一致性检查（P1 §6 四条路径）。判断顺序就是文档顺序，别重排——
+    /// "JSONL 有、库没有" 与 "库有、JSONL 没有" 必须走完全相反的两条路。
+    private func restore(log: EventLog, projection: Projection) throws {
+        let now = Date()
+        let logIDs = Set(try log.canvasIDs())
+        let dbIDs = Set(try projection.knownCanvases())
+        let dbState = try projection.loadState()
+        var loaded = CanvasState()
+
+        for canvasID in logIDs.union(dbIDs) {
+            let read = try log.read(canvasID)
+            if read.skippedLines > 0 {
+                bootIssues.append(.skippedCorruptLines(canvasID, count: read.skippedLines))
+            }
+
+            if read.events.isEmpty {
+                guard dbIDs.contains(canvasID) else { continue }
+                // 路径 4：事件流没了，库还在 → 反推一份事件流写回去，并明说
+                let events = JournalRecovery.synthesize(state: dbState, canvas: canvasID, now: now)
+                guard !events.isEmpty else { continue }
+                try log.append(events, canvas: canvasID)
+                journal[canvasID] = events
+                Self.replay(events, canvas: canvasID, into: &loaded, skipping: [])
+                try projection.rebuild(canvasID, from: events, skipping: [])
+                undoStacks[canvasID] = Self.undoStack(in: events)
+                bootIssues.append(.recoveredFromProjection(canvasID))
+                continue
+            }
+
+            journal[canvasID] = read.events
+            let skipped = Self.undoneChangeSets(in: read.events)
+            undoStacks[canvasID] = Self.undoStack(in: read.events)
+
+            let dbSeq = dbIDs.contains(canvasID) ? (dbState.lastSeqByCanvas[canvasID] ?? 0) : -1
+            if dbSeq == read.lastSeq {
+                // 路径 1：投影正好，直接拿它（不折叠事件）
+                Self.mergeFromProjection(dbState, canvas: canvasID, into: &loaded)
+                undoneChanges[canvasID] = skipped
+            } else {
+                // 路径 2/3（以及"库比事件流新"这种手改数据目录的情形）：一律以事件流为准重建
+                Self.replay(read.events, canvas: canvasID, into: &loaded, skipping: skipped)
+                undoneChanges[canvasID] = skipped
+                try projection.rebuild(canvasID, from: read.events, skipping: skipped)
+                if dbSeq < 0 {
+                    bootIssues.append(.replayedAll(canvasID))
+                } else if dbSeq < read.lastSeq {
+                    bootIssues.append(.replayedDelta(canvasID, from: dbSeq, to: read.lastSeq))
+                }
+            }
+        }
+
+        state = loaded
+    }
+
+    private static func mergeFromProjection(_ source: CanvasState, canvas id: CanvasID, into state: inout CanvasState) {
+        if let canvas = source.canvases[id] { state.canvases[id] = canvas }
+        for block in source.blocks.values where block.canvasID == id { state.blocks[block.id] = block }
+        for relation in source.relations.values where relation.canvasID == id { state.relations[relation.id] = relation }
+        for tagID in source.tagsByCanvas[id] ?? [] {
+            if let tag = source.tags[tagID] { state.tags[tagID] = tag }
+        }
+        // Source 没有 canvasID，只能全量带过来（它本来也是被块引用的）
+        for item in source.sources.values { state.sources[item.id] = item }
+        state.tagsByCanvas[id] = source.tagsByCanvas[id] ?? []
+        state.lastSeqByCanvas[id] = source.lastSeqByCanvas[id]
+    }
+
+    private static func replay(_ events: [Event], canvas id: CanvasID, into state: inout CanvasState, skipping: Set<UUID>) {
+        for event in events where !skipping.contains(event.cs) {
+            state.apply(event)
+        }
+        state.lastSeqByCanvas[id] = events.last?.seq ?? 0
+    }
+
+    /// 被撤销且未被重做的 ChangeSet。撤销是永久跳过（与内存里的 `undoneChanges` 同语义）。
+    private static func undoneChangeSets(in events: [Event]) -> Set<UUID> {
+        var undone: Set<UUID> = []
+        for event in events {
+            switch event.op {
+            case .undo(let target): undone.insert(target)
+            case .redo(let target): undone.remove(target)
+            default: break
+            }
+        }
+        return undone
+    }
+
+    /// 重启后还能继续撤销：按事件顺序重演栈。
+    /// 重做栈故意不重建——多天之后的重做没有意义，留着只会误触（P1 §5.4）。
+    private static func undoStack(in events: [Event]) -> [UUID] {
+        var stack: [UUID] = []
+        var seen: Set<UUID> = []
+        for event in events {
+            switch event.op {
+            case .undo(let target):
+                stack.removeAll { $0 == target }
+            case .redo(let target):
+                if !stack.contains(target) { stack.append(target) }
+            default:
+                if !seen.contains(event.cs) {
+                    seen.insert(event.cs)
+                    stack.append(event.cs)
+                }
+            }
+        }
+        return Array(stack.suffix(CanvasDefaults.undoDepth))
+    }
 
     // MARK: - 读
 
@@ -67,6 +198,7 @@ public final class CanvasStore {
         // 会把它们又折回来（撤销过的内容诈尸）。重做栈清空就够了。
         redoStacks[plan.canvasID] = []
         pushUndo(changeSet.id, for: plan.canvasID)
+        persist(changeSet)
 
         return ApplyResult(changeSet: changeSet, newID: plan.newID, notices: plan.notices)
     }
@@ -120,7 +252,61 @@ public final class CanvasStore {
         changeSet.events = [event]
         journal[canvasID, default: []].append(event)
         rebuild(canvasID)
+        // 撤销/重做没有新内容，但事件必须落盘——否则"撤销后重启"结果不一致
+        persist(changeSet)
         return ApplyResult(changeSet: changeSet, newID: nil, notices: [])
+    }
+
+    // MARK: - 落盘
+
+    /// 先写事件流（真相），再写投影（可重建）。顺序不能反：
+    /// 投影写失败顶多下次启动补差额；事件流写失败而投影成功了，就是"库里有的内容真相里没有"。
+    private func persist(_ changeSet: ChangeSet) {
+        guard let log, let projection else { return }
+        let canvasID = changeSet.canvasID
+
+        // 硬删画布：事件流和投影行一起清掉。留着文件的话下次启动会把它重放回来。
+        if changeSet.events.contains(where: { if case .canvasDelete = $0.op { return true } else { return false } }) {
+            do {
+                try log.remove(canvasID)
+                try projection.forget(canvasID)
+                journal[canvasID] = nil
+                undoneChanges[canvasID] = nil
+                undoStacks[canvasID] = nil
+                redoStacks[canvasID] = nil
+            } catch {
+                lastPersistenceError = "删除画布文件失败：\(error)"
+            }
+            return
+        }
+
+        do {
+            try log.append(changeSet.events, canvas: canvasID)
+        } catch {
+            lastPersistenceError = "写事件流失败：\(error)"
+            return
+        }
+
+        do {
+            let isBookkeeping = changeSet.events.allSatisfy {
+                if case .undo = $0.op { return true }
+                if case .redo = $0.op { return true }
+                return false
+            }
+            if isBookkeeping {
+                // 撤销/重做改了"跳过哪些 ChangeSet"，增量 upsert 表达不了 → 整画布重建
+                try projection.rebuild(
+                    canvasID,
+                    from: journal[canvasID] ?? [],
+                    skipping: undoneChanges[canvasID] ?? []
+                )
+            } else {
+                try projection.apply(changeSet.events, canvas: canvasID)
+            }
+            lastPersistenceError = nil
+        } catch {
+            lastPersistenceError = "更新索引失败（重启会从事件流补回）：\(error)"
+        }
     }
 
     /// 从事件流重建单张画布的状态，跳过被撤销的 ChangeSet。

@@ -37,6 +37,16 @@ final class WorkspaceModel: ObservableObject {
         self.store = store
         // PRD 03：默认进入最近编辑的画布，而不是空白首页。
         self.selectedCanvas = store.canvases().first?.id
+        // 启动时的一致性结论必须说出来一次：尤其"从索引恢复"与"索引落后已补齐"，
+        // 静默处理等于把数据风险藏起来（P1 §6）。
+        if let issue = store.bootIssues.first(where: { issue in
+            if case .recoveredFromProjection = issue { return true }
+            return false
+        }) {
+            self.errorMessage = "\(issue) —— 内容已恢复，建议另存一份"
+        } else if let error = store.lastPersistenceError {
+            self.errorMessage = error
+        }
     }
 
     // MARK: - 读

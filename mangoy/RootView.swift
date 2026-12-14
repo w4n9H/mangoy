@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct RootView: View {
@@ -18,9 +19,15 @@ struct RootView: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .frame(minWidth: 1180, minHeight: 760)
+        .frame(minWidth: 1100, minHeight: 720)
+        .onAppear {
+            #if DEBUG
+            // 从终端直接跑二进制时不会自动到前台（LaunchServices 不知道这个实例），走查截图全靠它
+            NSApp.activate(ignoringOtherApps: true)
+            #endif
+        }
         .alert(
-            "操作被拒绝",
+            "注意",
             isPresented: Binding(
                 get: { model.errorMessage != nil },
                 set: { if !$0 { model.errorMessage = nil } }

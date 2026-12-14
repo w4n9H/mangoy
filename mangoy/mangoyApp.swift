@@ -4,7 +4,17 @@ import MangoYCore
 @main
 @MainActor
 struct MangoYApp: App {
-    @StateObject private var model = WorkspaceModel(store: DebugSeed.makeStore())
+    /// 演示数据只在"库是空的"且显式开了 demo 时铺一次——落盘走的是和正式使用完全同一条路，
+    /// 所以演示模式也能验崩溃恢复（配合 `MANGOY_HOME` 指到临时目录）。
+    @StateObject private var model: WorkspaceModel = {
+        guard let store = try? CanvasStore.open(.standard) else {
+            let fallback = WorkspaceModel(store: CanvasStore())
+            fallback.errorMessage = "打不开 ~/.mangoy，本次改动不会保存"
+            return fallback
+        }
+        DebugSeed.seedIfNeeded(store)
+        return WorkspaceModel(store: store)
+    }()
 
     var body: some Scene {
         WindowGroup {
@@ -70,16 +80,19 @@ struct MangoYApp: App {
 /// 三个口子是因为 `open` 传参不可靠（实测 --args 有时到不了 argv），留一个文件开关最稳。
 /// 正常启动是空库——空态要先被真实用户看到，不能靠假数据撑场面。
 enum DebugSeed {
-    @MainActor
-    static func makeStore() -> CanvasStore {
-        let store = CanvasStore()
-        let wantsDemo = ProcessInfo.processInfo.environment["MANGOY_DEMO"] == "1"
+    /// 三个入口都能触发演示铺场（`open app --args --demo` 传不进 argv，见 memory 记录）。
+    static var isEnabled: Bool {
+        ProcessInfo.processInfo.environment["MANGOY_DEMO"] == "1"
             || CommandLine.arguments.contains("--demo")
             || FileManager.default.fileExists(atPath: "/tmp/mangoy-demo")
-        guard wantsDemo else { return store }
+    }
+
+    @MainActor
+    static func seedIfNeeded(_ store: CanvasStore) {
+        guard isEnabled, store.canvases(includingArchived: true).isEmpty else { return }
         guard let created = try? store.apply(.createCanvas(title: "AI 时代的信息整理", size: Size(CanvasDefaults.size))),
               let raw = created.newID
-        else { return store }
+        else { return }
         let canvas = CanvasID(raw: raw)
 
         let samples: [(BlockKind, Frame, String, String)] = [
@@ -97,6 +110,5 @@ enum DebugSeed {
             _ = try? store.apply(.addRelation(from: blocks[1].id, to: blocks[3].id, label: .cites, bidirectional: true))
             _ = try? store.apply(.setCanvasTags(canvas, ["知识管理", "方法论"]))
         }
-        return store
     }
 }

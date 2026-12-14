@@ -1,0 +1,373 @@
+import Foundation
+
+/// SQLite 投影：**可以随时丢掉重建的派生数据**（真相在 JSONL，D1）。
+///
+/// 它存在的唯一理由是"启动别每次都重放全部历史"，所以里头的每一行都必须能从事件流再算出来。
+/// 所有写操作包在一个事务里：崩在半个事务上，`last_seq` 会谎报进度，后面就再也不会补差额了。
+@MainActor
+public final class Projection {
+    private let box: SQLiteBox
+
+    public init(databaseURL: URL) throws {
+        try FileManager.default.createDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        box = try SQLiteBox(path: databaseURL.path)
+        try migrate()
+    }
+
+    private func migrate() throws {
+        try box.execute("""
+        CREATE TABLE IF NOT EXISTS canvases(
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            w REAL NOT NULL,
+            h REAL NOT NULL,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            archived INTEGER NOT NULL DEFAULT 0,
+            last_seq INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS blocks(
+            id TEXT PRIMARY KEY,
+            canvas_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+            title TEXT,
+            text TEXT NOT NULL DEFAULT '',
+            source_id TEXT,
+            group_id TEXT,
+            z INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS sources(
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            title TEXT NOT NULL,
+            url TEXT,
+            path TEXT,
+            captured_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS relations(
+            id TEXT PRIMARY KEY,
+            canvas_id TEXT NOT NULL,
+            from_id TEXT NOT NULL,
+            to_id TEXT NOT NULL,
+            label TEXT NOT NULL,
+            bidirectional INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS tags(
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE
+        );
+        CREATE TABLE IF NOT EXISTS canvas_tags(
+            canvas_id TEXT NOT NULL,
+            tag_id TEXT NOT NULL,
+            PRIMARY KEY(canvas_id, tag_id)
+        );
+        CREATE TABLE IF NOT EXISTS app_state(
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_blocks_canvas ON blocks(canvas_id);
+        CREATE INDEX IF NOT EXISTS idx_relations_canvas ON relations(canvas_id);
+        """)
+    }
+
+    // MARK: - 读
+
+    public func lastSeq(_ canvas: CanvasID) throws -> Int {
+        Int(try box.scalar("SELECT last_seq FROM canvases WHERE id = ?;", [.text(canvas.raw.uuidString)]).intValue ?? 0)
+    }
+
+    public func knownCanvases() throws -> [CanvasID] {
+        try box.rows("SELECT id FROM canvases;").compactMap { row in
+            row.first?.stringValue.flatMap(UUID.init(uuidString:)).map { CanvasID(raw: $0) }
+        }
+    }
+
+    public func hasCanvas(_ canvas: CanvasID) throws -> Bool {
+        !(try box.rows("SELECT 1 FROM canvases WHERE id = ?;", [.text(canvas.raw.uuidString)])).isEmpty
+    }
+
+    /// 从投影整装回内存。**这就是"投影能独立启动"的证明**——它不读事件流。
+    public func loadState() throws -> CanvasState {
+        var state = CanvasState()
+
+        for row in try box.rows("""
+            SELECT id, title, w, h, created_at, updated_at, archived, last_seq FROM canvases;
+            """) {
+            guard let raw = row[0].stringValue, let uuid = UUID(uuidString: raw) else { continue }
+            let id = CanvasID(raw: uuid)
+            state.canvases[id] = Canvas(
+                id: id,
+                title: row[1].stringValue ?? "",
+                size: Size(width: row[2].doubleValue ?? 0, height: row[3].doubleValue ?? 0),
+                createdAt: Date(timeIntervalSince1970: row[4].doubleValue ?? 0),
+                updatedAt: Date(timeIntervalSince1970: row[5].doubleValue ?? 0),
+                archived: (row[6].intValue ?? 0) != 0
+            )
+            state.lastSeqByCanvas[id] = Int(row[7].intValue ?? 0)
+        }
+
+        for row in try box.rows("""
+            SELECT id, kind, title, url, path, captured_at FROM sources;
+            """) {
+            guard let raw = row[0].stringValue, let uuid = UUID(uuidString: raw) else { continue }
+            let id = SourceID(raw: uuid)
+            state.sources[id] = Source(
+                id: id,
+                kind: row[1].stringValue.flatMap(SourceKind.init(rawValue:)) ?? .manual,
+                title: row[2].stringValue ?? "",
+                url: row[3].stringValue,
+                path: row[4].stringValue,
+                capturedAt: Date(timeIntervalSince1970: row[5].doubleValue ?? 0)
+            )
+        }
+
+        for row in try box.rows("""
+            SELECT id, canvas_id, kind, x, y, w, h, title, text, source_id, group_id, z FROM blocks;
+            """) {
+            guard let id = makeID(BlockID.self, row[0]), let canvasID = makeID(CanvasID.self, row[1]) else { continue }
+            state.blocks[id] = Block(
+                id: id,
+                canvasID: canvasID,
+                kind: row[2].stringValue.flatMap(BlockKind.init(rawValue:)) ?? .text,
+                frame: Frame(
+                    x: row[3].doubleValue ?? 0,
+                    y: row[4].doubleValue ?? 0,
+                    width: row[5].doubleValue ?? 0,
+                    height: row[6].doubleValue ?? 0
+                ),
+                title: row[7].stringValue,
+                text: row[8].stringValue ?? "",
+                sourceID: makeID(SourceID.self, row[9]),
+                groupID: makeID(BlockID.self, row[10]),
+                z: Int(row[11].intValue ?? 0)
+            )
+        }
+
+        for row in try box.rows("""
+            SELECT id, canvas_id, from_id, to_id, label, bidirectional FROM relations;
+            """) {
+            guard let id = makeID(RelationID.self, row[0]),
+                  let canvasID = makeID(CanvasID.self, row[1]),
+                  let from = makeID(BlockID.self, row[2]),
+                  let to = makeID(BlockID.self, row[3])
+            else { continue }
+            state.relations[id] = Relation(
+                id: id,
+                canvasID: canvasID,
+                from: from,
+                to: to,
+                label: row[4].stringValue.flatMap(RelationLabel.init(rawValue:)) ?? .supports,
+                bidirectional: (row[5].intValue ?? 0) != 0
+            )
+        }
+
+        for row in try box.rows("SELECT id, name FROM tags;") {
+            guard let id = makeID(TagID.self, row[0]) else { continue }
+            state.tags[id] = Tag(id: id, name: row[1].stringValue ?? "")
+        }
+
+        for row in try box.rows("SELECT canvas_id, tag_id FROM canvas_tags;") {
+            guard let canvasID = makeID(CanvasID.self, row[0]), let tagID = makeID(TagID.self, row[1]) else { continue }
+            state.tagsByCanvas[canvasID, default: []].insert(tagID)
+        }
+
+        return state
+    }
+
+    public func state(_ key: String) throws -> String? {
+        try box.scalar("SELECT value FROM app_state WHERE key = ?;", [.text(key)]).stringValue
+    }
+
+    public func setState(_ key: String, _ value: String) throws {
+        try box.run(
+            "INSERT INTO app_state(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+            [.text(key), .text(value)]
+        )
+    }
+
+    // MARK: - 写
+
+    /// 增量折叠一批事件（同一批 = 一个事务 = 一次 `last_seq` 推进）。
+    public func apply(_ events: [Event], canvas canvasID: CanvasID) throws {
+        guard !events.isEmpty else { return }
+        try box.transaction {
+            for event in events { try upsert(event, canvas: canvasID) }
+            try updateLastSeq(canvasID, events.last?.seq ?? 0)
+        }
+    }
+
+    /// 整画布重建：撤销/重做后事件语义变了（要"跳过"被撤销的 ChangeSet），增量改不动。
+    public func rebuild(_ canvas: CanvasID, from events: [Event], skipping skipped: Set<UUID>) throws {
+        try box.transaction {
+            try deleteRows(of: canvas)
+            for event in events where !skipped.contains(event.cs) {
+                try upsert(event, canvas: canvas)
+            }
+            // last_seq 要算上被跳过的 bookkeeping 事件，否则每次启动都会以为"落后了"再重建一遍
+            try updateLastSeq(canvas, events.last?.seq ?? 0)
+        }
+    }
+
+    public func forget(_ canvas: CanvasID) throws {
+        try box.transaction { try deleteRows(of: canvas) }
+    }
+
+    private func updateLastSeq(_ canvas: CanvasID, _ seq: Int) throws {
+        try box.run(
+            "UPDATE canvases SET last_seq = ? WHERE id = ?;",
+            [.int(Int64(seq)), .text(canvas.raw.uuidString)]
+        )
+    }
+
+    private func deleteRows(of canvas: CanvasID) throws {
+        let key = SQLValue.text(canvas.raw.uuidString)
+        try box.run(
+            "DELETE FROM relations WHERE canvas_id = ? OR from_id IN (SELECT id FROM blocks WHERE canvas_id = ?);",
+            [key, key]
+        )
+        try box.run("DELETE FROM blocks WHERE canvas_id = ?;", [key])
+        // 分组块自己也是块，上面一条已经带走
+        try box.run("DELETE FROM canvas_tags WHERE canvas_id = ?;", [key])
+        try box.run("DELETE FROM canvases WHERE id = ?;", [key])
+    }
+
+    // MARK: - 事件 → 行
+
+    private func upsert(_ event: Event, canvas canvasID: CanvasID) throws {
+        let ts = SQLValue.real(event.ts.timeIntervalSince1970)
+        switch event.op {
+        case .canvasCreate(let canvas):
+            try box.run("""
+                INSERT INTO canvases(id, title, w, h, created_at, updated_at, archived)
+                VALUES(?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    title = excluded.title, w = excluded.w, h = excluded.h,
+                    created_at = excluded.created_at, updated_at = excluded.updated_at,
+                    archived = excluded.archived;
+                """, [
+                .text(canvas.id.raw.uuidString), .text(canvas.title),
+                .real(canvas.size.width), .real(canvas.size.height),
+                .real(canvas.createdAt.timeIntervalSince1970), .real(canvas.updatedAt.timeIntervalSince1970),
+                .int(canvas.archived ? 1 : 0),
+            ])
+
+        case .canvasRename(let id, let title):
+            try box.run("UPDATE canvases SET title = ?, updated_at = ? WHERE id = ?;",
+                        [.text(title), ts, .text(id.raw.uuidString)])
+
+        case .canvasResize(let id, let size):
+            try box.run("UPDATE canvases SET w = ?, h = ?, updated_at = ? WHERE id = ?;",
+                        [.real(size.width), .real(size.height), ts, .text(id.raw.uuidString)])
+
+        case .canvasArchive(let id, let archived):
+            try box.run("UPDATE canvases SET archived = ?, updated_at = ? WHERE id = ?;",
+                        [.int(archived ? 1 : 0), ts, .text(id.raw.uuidString)])
+
+        case .canvasDelete(let id):
+            try deleteRows(of: id)
+
+        case .blockAdd(let block, let source):
+            if let source {
+                try box.run("""
+                    INSERT INTO sources(id, kind, title, url, path, captured_at) VALUES(?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        kind = excluded.kind, title = excluded.title, url = excluded.url,
+                        path = excluded.path, captured_at = excluded.captured_at;
+                    """, [
+                    .text(source.id.raw.uuidString), .text(source.kind.rawValue), .text(source.title),
+                    source.url.map { .text($0) } ?? .null, source.path.map { .text($0) } ?? .null,
+                    .real(source.capturedAt.timeIntervalSince1970),
+                ])
+            }
+            try box.run("""
+                INSERT INTO blocks(id, canvas_id, kind, x, y, w, h, title, text, source_id, group_id, z)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    canvas_id = excluded.canvas_id, kind = excluded.kind,
+                    x = excluded.x, y = excluded.y, w = excluded.w, h = excluded.h,
+                    title = excluded.title, text = excluded.text,
+                    source_id = excluded.source_id, group_id = excluded.group_id, z = excluded.z;
+                """, [
+                .text(block.id.raw.uuidString), .text(block.canvasID.raw.uuidString), .text(block.kind.rawValue),
+                .real(block.frame.x), .real(block.frame.y), .real(block.frame.width), .real(block.frame.height),
+                block.title.map { .text($0) } ?? .null, .text(block.text),
+                block.sourceID.map { .text($0.raw.uuidString) } ?? .null,
+                block.groupID.map { .text($0.raw.uuidString) } ?? .null,
+                .int(Int64(block.z)),
+            ])
+
+        case .blockTitle(let id, let title):
+            try box.run("UPDATE blocks SET title = ? WHERE id = ?;",
+                        [title.map { .text($0) } ?? .null, .text(id.raw.uuidString)])
+
+        case .blockText(let id, let text):
+            try box.run("UPDATE blocks SET text = ? WHERE id = ?;", [.text(text), .text(id.raw.uuidString)])
+
+        case .blockFrames(let updates):
+            for update in updates {
+                try box.run("UPDATE blocks SET x = ?, y = ?, w = ?, h = ? WHERE id = ?;", [
+                    .real(update.frame.x), .real(update.frame.y),
+                    .real(update.frame.width), .real(update.frame.height),
+                    .text(update.id.raw.uuidString),
+                ])
+            }
+
+        case .blockDelete(let ids):
+            for id in ids {
+                let key = SQLValue.text(id.raw.uuidString)
+                try box.run("DELETE FROM relations WHERE from_id = ? OR to_id = ?;", [key, key])
+                try box.run("DELETE FROM blocks WHERE id = ?;", [key])
+            }
+
+        case .blockGroup(let ids, let group):
+            for id in ids {
+                try box.run("UPDATE blocks SET group_id = ? WHERE id = ?;", [
+                    group.map { .text($0.raw.uuidString) } ?? .null,
+                    .text(id.raw.uuidString),
+                ])
+            }
+
+        case .relationAdd(let relation):
+            try box.run("""
+                INSERT INTO relations(id, canvas_id, from_id, to_id, label, bidirectional)
+                VALUES(?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    canvas_id = excluded.canvas_id, from_id = excluded.from_id, to_id = excluded.to_id,
+                    label = excluded.label, bidirectional = excluded.bidirectional;
+                """, [
+                .text(relation.id.raw.uuidString), .text(relation.canvasID.raw.uuidString),
+                .text(relation.from.raw.uuidString), .text(relation.to.raw.uuidString),
+                .text(relation.label.rawValue), .int(relation.bidirectional ? 1 : 0),
+            ])
+
+        case .relationDelete(let id):
+            try box.run("DELETE FROM relations WHERE id = ?;", [.text(id.raw.uuidString)])
+
+        case .tagCreate(let tag):
+            // 名字唯一：同名标签换 ID 时不覆盖已有行（命令层本来也会复用同 ID）
+            try box.run("INSERT INTO tags(id, name) VALUES(?, ?) ON CONFLICT(name) DO NOTHING;",
+                        [.text(tag.id.raw.uuidString), .text(tag.name)])
+
+        case .tagsSet(let id, let tagIDs):
+            let key = SQLValue.text(id.raw.uuidString)
+            try box.run("DELETE FROM canvas_tags WHERE canvas_id = ?;", [key])
+            for tagID in tagIDs {
+                try box.run("INSERT OR IGNORE INTO canvas_tags(canvas_id, tag_id) VALUES(?, ?);",
+                            [key, .text(tagID.raw.uuidString)])
+            }
+
+        case .undo, .redo:
+            break // 状态由 rebuild 的 skipping 决定，投影层不增量处理
+        }
+        _ = canvasID
+    }
+
+    private func makeID<K: EntityKind>(_ type: ID<K>.Type, _ value: SQLValue) -> ID<K>? {
+        guard let raw = value.stringValue, let uuid = UUID(uuidString: raw) else { return nil }
+        return ID<K>(raw: uuid)
+    }
+}
