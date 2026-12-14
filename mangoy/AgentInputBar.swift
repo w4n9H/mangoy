@@ -9,6 +9,7 @@ import MangoYCore
 struct AgentInputBar: View {
     @EnvironmentObject private var model: WorkspaceModel
     @EnvironmentObject private var session: AgentSession
+    @Environment(\.openSettings) private var openSettings
 
     @State private var text = ""
     @State private var composing = false
@@ -32,6 +33,7 @@ struct AgentInputBar: View {
         .padding(.bottom, 16)
         .animation(.easeInOut(duration: 0.15), value: session.isRunning)
         .animation(.easeInOut(duration: 0.15), value: composing)
+        .animation(.easeInOut(duration: 0.15), value: session.hasKey)
         .onChange(of: model.selectedCanvas) { _, _ in
             // 换画布就收起：不然输入条会跟着跑到别的画布上，看起来像"在原地图改"
             composing = false
@@ -57,11 +59,14 @@ struct AgentInputBar: View {
             .buttonStyle(.borderless)
             .help("选一个 .md / .txt 文档")
 
-            TextField("粘一个 URL、拖进 Markdown，或直接说想要什么", text: $text, axis: .vertical)
+            TextField(session.hasKey ? "粘一个 URL、拖进 Markdown，或直接说想要什么"
+                                     : "先去设置里填 DeepSeek API Key",
+                      text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .lineLimit(1...3)
                 .focused($focused)
+                .disabled(!session.hasKey)
                 .onSubmit(send)
                 .onExitCommand { composing = false }
 
@@ -78,14 +83,25 @@ struct AgentInputBar: View {
             modelChip
             thinkingChip
 
-            Button(action: send) {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 18))
-                    .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
+            if session.hasKey {
+                Button(action: send) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 18))
+                        .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
+                }
+                .buttonStyle(.borderless)
+                .disabled(!canSend)
+                .help("生成（↩）")
+            } else {
+                // 占位文字说"先去设置"，这里就给一个真能去的按钮（§6.1）
+                Button { openSettings() } label: {
+                    Image(systemName: "key.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(.borderless)
+                .help("打开设置填 DeepSeek API Key（⌘,）")
             }
-            .buttonStyle(.borderless)
-            .disabled(!canSend)
-            .help(session.hasKey ? "生成（↩）" : "先去设置里填 DeepSeek API Key")
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 44)
@@ -94,8 +110,10 @@ struct AgentInputBar: View {
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary, lineWidth: 0.5))
         .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
         .padding(.horizontal, 24)
-        .onAppear { focused = true }
-        .onTapGesture { composing = true; focused = true }
+        .onAppear { focused = session.hasKey }
+        .onTapGesture {
+            if session.hasKey { composing = true; focused = true } else { openSettings() }
+        }
     }
 
     private var runningBar: some View {

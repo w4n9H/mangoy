@@ -3,7 +3,17 @@ import Foundation
 /// DeepSeek 的最小客户端：P2.1 只做**模型清单**（"测试连接"用），
 /// 生成流水线（§4.2）到 P2.5 才加 —— 现在就把 chat 请求写出来只会是没验收过的代码。
 public struct DeepSeekClient {
-    public static let baseURL = URL(string: "https://api.deepseek.com")!
+    /// 走查口子（**仅 DEBUG**）：`MANGOY_API_BASE` 指到本地假服务，才能真的看到 402/429/断网
+    /// 这三种"要欠费账户或要拔网线"的失败。Release 构建里这行不存在。
+    public static let baseURL: URL = {
+        #if DEBUG
+        if let raw = ProcessInfo.processInfo.environment["MANGOY_API_BASE"],
+           let url = URL(string: raw) {
+            return url
+        }
+        #endif
+        return URL(string: "https://api.deepseek.com")!
+    }()
 
     /// 官方 model id（`deepseek-v4-flash` 是已退役旧名，虽然仍受理，别写它）
     public enum Model: String, CaseIterable, Sendable {
@@ -100,13 +110,13 @@ public enum DeepSeekError: Error, Equatable, LocalizedError {
         case .insufficientBalance:
             return "DeepSeek 账户没余额了（402）。充值后再点一次 —— 重试多少次都是同一个结果。"
         case .rateLimited:
-            return "DeepSeek 那边忙（429）。等半分钟再试。"
+            return "DeepSeek 那边忙（429）。已经自动重试过，等半分钟再点一次。"
         case .blocked:
             return "请求被拒（403）。这个 URL 或这次请求被 DeepSeek 的安全策略挡了。"
         case .badRequest:
             return "请求参数不对（400）。这不是网络问题，重试没用。"
         case .server(let code):
-            return "DeepSeek 服务出错（\(code)）。稍后再点一次。"
+            return "DeepSeek 服务出错（\(code)）。已经自动重试过，稍后再点一次。"
         case .network(let why):
             return "网络不通：\(why)。检查代理/公司网再试。"
         case .decoding(let snippet):

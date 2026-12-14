@@ -281,6 +281,12 @@ struct InspectorPane: View {
                 }
                 Divider()
                 totals
+                if let notice = session.notice, !session.isRunning {
+                    Text(notice)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let failure = session.failure, !session.isRunning {
                     // 取消不是故障：同样的位置、同样的字，但不该染成告警色
                     Text(failure)

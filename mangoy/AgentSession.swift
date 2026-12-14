@@ -59,6 +59,8 @@ final class AgentSession: ObservableObject {
     @Published private(set) var elapsed: TimeInterval = 0
     /// 最近一次 thinking 的开头几行（右栏显示"它在想什么"，不落盘）
     @Published private(set) var reasoning: String?
+    /// 非致命提示（如版面溢出）：落块成功了，但结果不是想要的样子
+    @Published private(set) var notice: String?
 
     /// 两个 chip 的选择写 UserDefaults（doc 里写 `app_state`，P2 还没有这张表）
     @Published var model: DeepSeekClient.Model {
@@ -108,6 +110,7 @@ final class AgentSession: ObservableObject {
         inputLabel = input.label
         phase = .running
         failure = nil
+        notice = nil
         reasoning = nil
         usage = .zero
         costYuan = 0
@@ -153,6 +156,7 @@ final class AgentSession: ObservableObject {
             case .file(let url):
                 skip(1, "本地文件不联网")
                 skip(2, "本地文件不联网")
+                mark(3, .running)   // 读文件也要亮这一步：读不了时红灯才有地方落
                 let text = try readFile(url)
                 materials.append(AgentMaterial(title: url.lastPathComponent, text: text))
                 sources.append(DraftSource(kind: .file, title: url.lastPathComponent, localPath: url.path))
@@ -184,6 +188,10 @@ final class AgentSession: ObservableObject {
                     }
                 }
                 mark(2, .done, detail: "\(run.searches) 次 · 命中 \(hits.count) 条")
+                // 一条都没搜到就停在②：让「读取」亮红是假的 —— 根本没东西可读
+                guard !hits.isEmpty else {
+                    throw Failure(message: "没搜到能用的结果。换个说法，或直接给一个链接。")
+                }
 
                 mark(3, .running)
                 // §4.3：取前 3 页，任一页 403/404 就换下一名，总尝试 ≤ 5
@@ -249,10 +257,16 @@ final class AgentSession: ObservableObject {
             }
             workspace.needsInitialFit = true
             let heights = await measure(installed.blocks, in: workspace)
-            _ = AgentInstaller.applyMeasured(heights, plan: plan, installed: installed,
-                                             origin: .agent(session: run.sessionID), model: workspace)
+            let second = AgentInstaller.applyMeasured(heights, plan: plan, installed: installed,
+                                                      origin: .agent(session: run.sessionID), model: workspace)
             workspace.fit()
-            mark(5, .done, detail: "一次提交\(notes.isEmpty ? "" : " · \(notes.first ?? "")")")
+            // 溢出 = 块被夹进界内、可能互相压住：必须说出来，不能让人以为排版成了
+            notice = second.overflowed
+                ? "版面超出画布，已把块夹进界内（可能互相压住）—— 删掉几块，或把长块拆短。"
+                : nil
+            mark(5, .done, detail: "一次提交"
+                  + (second.overflowed ? " · 超出画布" : "")
+                  + (notes.isEmpty ? "" : " · \(notes.first ?? "")"))
 
             elapsed = Date().timeIntervalSince(startedAt)
             if case .fallback = outcome {
@@ -265,7 +279,10 @@ final class AgentSession: ObservableObject {
         } catch {
             phase = .failed
             failure = (error as? LocalizedError)?.errorDescription ?? "\(error)"
-            if let index = steps.firstIndex(where: { $0.state == .running }) {
+            // 没有「进行中」的步骤时退到最近一个已完成的：不然红点无处可落，
+            // 界面只剩一句提示，看不出是哪一步出的问题（「命中 0 条」就该亮在②上）
+            if let index = steps.firstIndex(where: { $0.state == .running })
+                ?? steps.lastIndex(where: { $0.state == .done }) {
                 steps[index].state = .failed(failure ?? "失败")
             }
             elapsed = Date().timeIntervalSince(startedAt)

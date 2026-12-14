@@ -164,7 +164,10 @@ struct ToolsTransport {
                 try await policy.sleep(policy.delay(forAttempt: attempt))
                 continue
             } catch {
-                lastFailure = .network(error.localizedDescription)
+                // 取消要原样往上抛：URLSession 给的是 `URLError(.cancelled)`，
+                // 漏进下面那行就成了「网络不通」，用户点了停止却看到红字
+                if NetworkReason.isCancellation(error) { throw CancellationError() }
+                lastFailure = .network(NetworkReason.describe(error))
                 if attempt == attempts { break }
                 try await policy.sleep(policy.delay(forAttempt: attempt))
                 continue

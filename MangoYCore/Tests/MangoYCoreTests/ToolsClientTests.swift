@@ -527,3 +527,64 @@ final class FetchClientTests: XCTestCase {
         XCTAssertEqual(page.omittedLines, 0)
     }
 }
+
+// MARK: - 失败文案（P2.6 §6.1）
+
+final class FailurePathTests: XCTestCase {
+
+    private let apiBase = URL(string: "https://api.deepseek.com")!
+
+    private func fetchClient(_ http: ScriptedHTTP, policy: RetryPolicy = .immediate()) -> FetchClient {
+        FetchClient(key: "sk-test", http: http, baseURL: apiBase, policy: policy)
+    }
+
+    /// 取消不能伪装成「网络不通」：`Task.cancel()` 下 URLSession 抛的是 `URLError(.cancelled)`，
+    /// 落进宽 `catch` 就会变成一条失败文案，用户点了「停止」却看到红字（§5.4）。
+    func testCancelledRequestIsNotReportedAsNetworkFailure() async {
+        let http = ScriptedHTTP.failing(URLError(.cancelled))
+        let spy = SleepSpy()
+        do {
+            _ = try await fetchClient(http, policy: spy.immediatePolicy()).fetch("https://example.com/x")
+            XCTFail("取消应该抛 CancellationError")
+        } catch is CancellationError {
+            // 正确
+        } catch {
+            XCTFail("取消被说成了「\(error)」—— 界面会显示成失败")
+        }
+        XCTAssertEqual(http.calls, 1, "取消之后不该再重试")
+        XCTAssertTrue(spy.intervals.isEmpty, "取消之后不该退避等待")
+    }
+
+    func testNetworkErrorsAreExplainedInChinese() {
+        let cases: [(URLError.Code, String)] = [
+            (.notConnectedToInternet, "没连上网"),
+            (.timedOut, "超时"),
+            (.cannotConnectToHost, "连不上"),
+            (.networkConnectionLost, "断"),
+            (.secureConnectionFailed, "TLS"),
+        ]
+        for (code, expected) in cases {
+            let text = NetworkReason.describe(URLError(code))
+            XCTAssertTrue(text.contains(expected), "\(code) 的说法是「\(text)」，没提 \(expected)")
+        }
+        // 说不清的错误也得有话说，不能空着
+        XCTAssertFalse(NetworkReason.describe(NSError(domain: "x", code: 1)).isEmpty)
+    }
+
+    /// §6.1：429/5xx 要让用户知道**已经自动重试过**，不然会以为点一次就扔了。
+    func testExhaustedRetriesSayTheyAlreadyRetried() async {
+        let http = ScriptedHTTP.status(429)
+        let spy = SleepSpy()
+        do {
+            _ = try await fetchClient(http, policy: spy.immediatePolicy()).fetch("https://example.com/x")
+            XCTFail("429 五次之后应该抛")
+        } catch let error as DeepSeekError {
+            XCTAssertEqual(error, .rateLimited)
+            XCTAssertTrue(error.message.contains("重试"), "文案没提重试：\(error.message)")
+        } catch {
+            XCTFail("抛了非 DeepSeekError：\(error)")
+        }
+        XCTAssertEqual(http.calls, 5, "标准策略试 5 次")
+        XCTAssertEqual(spy.intervals.count, 4, "5 次尝试只睡 4 次（最后一次不睡）")
+    }
+}

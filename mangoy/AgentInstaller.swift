@@ -68,6 +68,12 @@ enum AgentInstaller {
         return Installed(canvas: canvas, changeSet: changeSetID ?? result.changeSet.id, blocks: blockIDs)
     }
 
+    /// 第二趟的结果：写没写回去 + 版面有没有溢出画布（溢出要提示，块会被夹在界内且可能重叠）
+    struct Measured {
+        var applied: Bool
+        var overflowed: Bool
+    }
+
     /// 第二趟：收齐实测高度 → 重排 y → **一次** `setFrames`（追加进同一 ChangeSet）。
     ///
     /// 只有一两个块量回来也照写：排版器会用实测值重排已知的那些，未测的退回估算 ——
@@ -77,8 +83,10 @@ enum AgentInstaller {
                               plan: DraftComposer.Plan,
                               installed: Installed,
                               origin: Origin,
-                              model: WorkspaceModel) -> Bool {
-        guard !heights.isEmpty else { return false }
+                              model: WorkspaceModel) -> Measured {
+        guard !heights.isEmpty else {
+            return Measured(applied: false, overflowed: plan.layout.overflowed)
+        }
         // 未测到的块退回第一趟的估算高度（不拿 0 顶替：0 会把整列顶上去）
         let measured = installed.blocks.enumerated().map { index, id in
             heights[id] ?? plan.layout.frames[min(index, plan.layout.frames.count - 1)].height
@@ -87,9 +95,11 @@ enum AgentInstaller {
                                                canvas: plan.size,
                                                measuredHeights: measured)
         let updates = zip(installed.blocks, repacked.frames).map { FrameUpdate(id: $0, frame: $1) }
-        return model.continueTurn(installed.changeSet, canvas: installed.canvas, origin: origin) { turn in
+        let applied = model.continueTurn(installed.changeSet, canvas: installed.canvas, origin: origin) { turn in
             try turn.setFrames(updates)
         }
+        // 两趟都可能溢出：实测通常比估算高，只报第一趟会漏
+        return Measured(applied: applied, overflowed: repacked.overflowed || plan.layout.overflowed)
     }
 }
 
