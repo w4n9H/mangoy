@@ -51,7 +51,14 @@ public struct CanvasDraft: Hashable, Sendable {
     public static let maxTitleChars = 40
     public static let maxTags = 4
     public static let maxTagChars = 12
-    public static let maxSectionChars = 1200
+    /// 一块的正文上限：**200 字**。一块 = 一个论断说透（一句结论 + 两到四句支撑）。
+    /// 2026-12-14 定：画布要的是**精简**，不是"把 1200 字切成三块还是 1200 字"。
+    public static let maxSectionChars = 200
+    /// 整张画布正文的总预算：**2000 字**。单块都不超也可能整体啰嗦（9 块 × 190 字）。
+    public static let maxBodyChars = 2000
+    /// 降级路径自己的切块粒度：降级**不提炼**，只有原文，所以放宽到 400 且不跟着上面那条收紧
+    /// （跟到 120 会把 5000 字素材切成 40 多块）。
+    public static let fallbackSectionChars = 400
     public static let minSections = 4
     public static let maxSections = 12
 }
@@ -105,9 +112,44 @@ extension CanvasDraft {
         while index < units.count {
             let slice = units[index..<min(index + size, units.count)]
             let text = slice.joined(separator: "\n\n")
-            sections.append(Section(text: String(text.prefix(maxSectionChars)), role: .point))
+            // 降级块按**自己的**粒度切（400），不跟模型产物那条 120 走：降级没有提炼能力，
+            // 只有原文，切太碎等于把一篇文拆成四十张卡
+            for chunk in chunked(text, limit: fallbackSectionChars) {
+                sections.append(Section(text: chunk, role: .point))
+            }
             index += size
         }
         return CanvasDraft(title: name, tags: Array(tags.prefix(maxTags)), sections: sections, relations: [])
+    }
+
+    /// 先按空行分，再按字数硬切：顺序不变、丢的只有空白。
+    /// 块数因此可能超过 6（原文越长块越多）—— 宁可多一块，不把话切掉。
+    static func chunked(_ text: String, limit: Int) -> [String] {
+        guard limit > 0 else { return [text] }
+        var out: [String] = []
+        var pending = ""
+        func flush() {
+            let trimmed = pending.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { out.append(trimmed) }
+            pending = ""
+        }
+        for paragraph in text.components(separatedBy: "\n\n") {
+            let candidate = pending.isEmpty ? paragraph : pending + "\n\n" + paragraph
+            if candidate.count <= limit {
+                pending = candidate
+                continue
+            }
+            flush()
+            var rest = Substring(paragraph)
+            while rest.count > limit {
+                let cut = rest.index(rest.startIndex, offsetBy: limit)
+                let head = String(rest[..<cut]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !head.isEmpty { out.append(head) }
+                rest = rest[cut...]
+            }
+            pending = String(rest)
+        }
+        flush()
+        return out
     }
 }

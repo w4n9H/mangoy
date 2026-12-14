@@ -237,15 +237,36 @@ final class CanvasDraftValidatorTests: XCTestCase {
         XCTAssertTrue(check.notes.contains(.tagsTrimmed(dropped: 2)))
     }
 
-    /// 单块超 1200 字**不截**（截了就悄悄丢正文），只记一条提示。
-    func testOverlongSectionIsNotedNotTruncated() throws {
-        let long = String(repeating: "字", count: 1300)
+    /// 单块超 200 字是**能改的问题** ⇒ 进修复清单让模型自己删；本地仍**不截**（截了就悄悄丢正文）。
+    func testOverlongSectionIsAnIssueSoModelTrimsIt() throws {
+        let long = String(repeating: "字", count: 300)
         let json = draftJSON(sections: [sectionJSON(long)] + (1..<4).map { sectionJSON("第 \($0) 块") },
                              relations: [edgeJSON(0, 1), edgeJSON(1, 2), edgeJSON(2, 3)])
         let check = CanvasDraftValidator.validate(json)
-        let draft = try XCTUnwrap(check.draft)
-        XCTAssertEqual(try XCTUnwrap(draft.sections.first).text.count, 1300)
-        XCTAssertTrue(check.notes.contains(.textOverLimit(index: 0, chars: 1300)))
+        XCTAssertFalse(check.isReady, "300 字该触发那一次修复")
+        XCTAssertTrue(check.issues.contains(.sectionTooLong(index: 0, chars: 300)), "\(check.issues)")
+        XCTAssertEqual(try XCTUnwrap(check.draft).sections.first?.text.count, 300, "不截，交给模型删")
+    }
+
+    /// 单块都不超也可能整体啰嗦（11 块 × 190 字 = 2090）：总量预算单独一档（2026-12-14 定）。
+    func testBodyBudgetCatchesManyShortButBloatedBlocks() throws {
+        let fat = String(repeating: "字", count: 190)
+        let json = draftJSON(sections: (0..<11).map { _ in sectionJSON(fat) },
+                             relations: [edgeJSON(0, 1), edgeJSON(1, 2), edgeJSON(2, 3)])
+        let check = CanvasDraftValidator.validate(json)
+        XCTAssertFalse(check.isReady)
+        XCTAssertTrue(check.issues.contains(.bodyTooLong(chars: 2090, blocks: 11)), "\(check.issues)")
+        XCTAssertFalse(check.issues.contains { if case .sectionTooLong = $0 { return true }; return false },
+                       "单块 190 没超，别重复报")
+    }
+
+    /// 刚好卡线不算超（预算和单块都是「≤」）。
+    func testBodyBudgetBoundaryIsInclusive() throws {
+        let ok = String(repeating: "字", count: 200)
+        let json = draftJSON(sections: (0..<10).map { _ in sectionJSON(ok) },
+                             relations: [edgeJSON(0, 1), edgeJSON(1, 2), edgeJSON(2, 3)])
+        let check = CanvasDraftValidator.validate(json)
+        XCTAssertTrue(check.isReady, "10 块 × 200 = 2000 正好，别报：\(check.issues)")
     }
 }
 
@@ -311,6 +332,21 @@ final class DraftAssemblerTests: XCTestCase {
         XCTAssertEqual(spy.calls, 1)
     }
 
+    /// 长度是**可接受**的问题：修一次还长就收下 + 灰字，不许因此降级成原文段落
+    /// （降级会把整张画布换成素材原文，比"偏长"糟得多）。
+    func testStillTooLongIsAcceptedAfterOneRepair() async {
+        let fat = String(repeating: "字", count: 300)
+        let bloated = draftJSON(sections: (0..<6).map { _ in sectionJSON(fat) },
+                                relations: [edgeJSON(0, 1), edgeJSON(1, 2), edgeJSON(2, 3)])
+        let spy = RepairSpy(replies: [bloated])
+        let outcome = await spy.assembler.assemble(json: bloated, materials: materials)
+        XCTAssertFalse(outcome.isFallback, "偏长不该降级")
+        XCTAssertEqual(spy.calls, 1)
+        XCTAssertEqual(outcome.draft.sections.count, 6)
+        XCTAssertTrue(outcome.notes.contains { if case .textOverLimit = $0 { return true }; return false },
+                      "偏长要留一条灰字：\(outcome.notes)")
+    }
+
     func testRepairMessageListsEveryIssue() {
         let issues: [DraftIssue] = [
             .missingKey("sections[1].text"),
@@ -357,10 +393,15 @@ final class DraftFallbackTests: XCTestCase {
         XCTAssertFalse(draft.sections.first?.text.isEmpty ?? true)
     }
 
-    func testLongMaterialIsCutAtSectionLimit() {
+    /// §4.2「不悄悄丢正文」：降级不提炼，所以它的切块粒度**归自己**（400 字），
+    /// 不跟着模型产物那条 120 字走 —— 否则 5000 字素材会被切成 40 多块。
+    func testLongMaterialIsSplitNotCutAtSectionLimit() {
         let huge = String(repeating: "长", count: 5000)
         let draft = CanvasDraft.fallback(materials: [huge])
-        XCTAssertLessThanOrEqual(draft.sections.first?.text.count ?? .max, CanvasDraft.maxSectionChars)
+        XCTAssertTrue(draft.sections.allSatisfy { $0.text.count <= CanvasDraft.fallbackSectionChars },
+                      "有块超过 \(CanvasDraft.fallbackSectionChars) 字")
+        XCTAssertEqual(draft.sections.map(\.text).joined().count, 5000, "降级不该丢正文")
+        XCTAssertEqual(draft.sections.count, 13, "5000 / 400 = 12.5 → 13 块")
     }
 
     func testKeepsTitleAndTagsFromPartialDraft() {

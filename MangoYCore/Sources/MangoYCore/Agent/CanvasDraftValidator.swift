@@ -16,6 +16,19 @@ public enum DraftIssue: Hashable, Sendable {
     case relationDuplicate(from: Int, to: Int)
     case relationsEmpty
     case relationsTooFew(Int)
+    /// 单块写得比一块该有的多：这类**内容质量问题**模型能改，所以进修复清单，本地不截。
+    case sectionTooLong(index: Int, chars: Int)
+    /// 单块都不超、加起来啰嗦（9 块 × 110 字）：整张的总量预算。
+    case bodyTooLong(chars: Int, blocks: Int)
+
+    /// 能"修一次还这样也收下"的问题：长度、空关系。**它们不影响结构正确性**，
+    /// 拿它们换一次降级（整张画布变素材原文）是亏的。
+    public var isTolerable: Bool {
+        switch self {
+        case .relationsEmpty, .sectionTooLong, .bodyTooLong: return true
+        default: return false
+        }
+    }
 
     /// 进修复提示的原文：**指到键路径**，不写"格式不对"这种模型改不动的话。
     public var message: String {
@@ -42,6 +55,10 @@ public enum DraftIssue: Hashable, Sendable {
             return "`sections` 已经有 \(CanvasDraft.minSections) 块以上，但 `relations` 是空的：至少给 3 条（supports / cites / contrasts / extends）。"
         case .relationsTooFew(let count):
             return "`sections` 已经有 \(CanvasDraft.minSections) 块以上，`relations` 只有 \(count) 条：至少 3 条（supports / cites / contrasts / extends）。"
+        case .sectionTooLong(let index, let chars):
+            return "`sections[\(index)]` 正文 \(chars) 字，上限 \(CanvasDraft.maxSectionChars) 字。这块只该讲**一件事**：留一句结论（≤30 字）+ 至多两句支撑（各 ≤40 字），删掉背景铺垫、常识解释、过渡句。要说的多就拆成两块。"
+        case .bodyTooLong(let chars, let blocks):
+            return "全部 \(blocks) 块合计 \(chars) 字，超过总预算 \(CanvasDraft.maxBodyChars) 字。这张画布是**摘要**不是报告：每块删到能一眼看懂，只留读者不知道的那部分。"
         }
     }
 }
@@ -52,6 +69,7 @@ public enum DraftNote: Hashable, Sendable {
     case titleTruncated(from: Int)
     case tagsTrimmed(dropped: Int)
     case textOverLimit(index: Int, chars: Int)
+    case bodyOverLimit(chars: Int)
     case relationsDropped
     case repairFailed(String)
     case fallbackUsed(issueCount: Int)
@@ -66,6 +84,8 @@ public enum DraftNote: Hashable, Sendable {
             return "标签多出 \(dropped) 个，已丢掉（上限 \(CanvasDraft.maxTags) 个）。"
         case .textOverLimit(let index, let chars):
             return "第 \(index + 1) 块 \(chars) 字，超过 \(CanvasDraft.maxSectionChars) 字（没截，只是提示）。"
+        case .bodyOverLimit(let chars):
+            return "全部块合计 \(chars) 字，超过总预算 \(CanvasDraft.maxBodyChars) 字（没删，只是提示）。"
         case .relationsDropped:
             return "修复后关系仍是空的，按 §4.2 接受 0 条边（不造假边）。"
         case .repairFailed(let why):
@@ -233,8 +253,14 @@ public enum CanvasDraftValidator {
             }
         }
 
+        // 一块该有的量是"一个论断"（200 字）；整张该有的量是"一张摘要"（2000 字）。
+        // 两条都进修复清单 —— 模型删得动，本地截不了（截就是悄悄丢正文）。
         for (i, section) in sections.enumerated() where section.text.count > CanvasDraft.maxSectionChars {
-            notes.append(.textOverLimit(index: i, chars: section.text.count))
+            issues.append(.sectionTooLong(index: i, chars: section.text.count))
+        }
+        let bodyChars = sections.reduce(0) { $0 + $1.text.count }
+        if bodyChars > CanvasDraft.maxBodyChars {
+            issues.append(.bodyTooLong(chars: bodyChars, blocks: sections.count))
         }
 
         let draft = CanvasDraft(title: title, tags: tags, sections: sections, relations: edges)
@@ -363,9 +389,11 @@ public struct DraftAssembler: Sendable {
             if last.isReady, let draft = last.draft {
                 return .ready(draft, notes: notes)
             }
-            // relations 空是唯一"修一次还空也接受"的问题（§4.2：不造假边），其它问题还得降级
-            if let draft = last.draft, last.issues == [.relationsEmpty] {
-                notes.append(.relationsDropped)
+            // 结构对了、只剩"内容层面"的问题（偏长 / 关系空）就收下：为它们换一次降级是亏的
+            // —— 降级等于把整张画布换成素材原文，比"偏长"糟得多（§4.2）。
+            if let draft = last.draft, last.issues.allSatisfy(\.isTolerable) {
+                if last.issues.contains(.relationsEmpty) { notes.append(.relationsDropped) }
+                notes += last.issues.compactMap(Self.note(for:))
                 return .ready(draft, notes: notes)
             }
         } catch {
@@ -377,6 +405,15 @@ public struct DraftAssembler: Sendable {
                                          title: last.draft?.title,
                                          tags: last.draft?.tags ?? [])
         return .fallback(draft, notes: notes)
+    }
+
+    /// 收下时不静默：长度问题转成界面上的灰字提示（§6.1）。
+    private static func note(for issue: DraftIssue) -> DraftNote? {
+        switch issue {
+        case .sectionTooLong(let index, let chars): return .textOverLimit(index: index, chars: chars)
+        case .bodyTooLong(let chars, _): return .bodyOverLimit(chars: chars)
+        default: return nil
+        }
     }
 }
 
