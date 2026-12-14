@@ -56,6 +56,10 @@ struct MangoYApp: App {
                 Button("在画布内查找") { model.openFind() }
                     .keyboardShortcut("f", modifiers: .command)
                     .disabled(model.canvas == nil)
+                // 编辑中让位给 NSTextView 自己的 ⌘C（菜单项 disabled 时按键会落回响应链）
+                Button("拷贝正文") { model.copySelectionText() }
+                    .keyboardShortcut("c", modifiers: .command)
+                    .disabled(model.selection.isEmpty || model.editingBlock != nil)
             }
             CommandMenu("画布") {
                 Button("适应内容") { model.fit() }

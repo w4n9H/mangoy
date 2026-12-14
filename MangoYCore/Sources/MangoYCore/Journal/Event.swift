@@ -28,7 +28,9 @@ public enum EventOp: Hashable, Sendable {
     case blockAdd(Block, Source?)
     case blockTitle(BlockID, String?)
     case blockText(BlockID, String)
+    case blockStyle(BlockID, BlockStyle)
     case blockFrames([FrameUpdate])
+    case blockZ([ZUpdate])
     case blockDelete([BlockID])
     case blockGroup(ids: [BlockID], group: BlockID?)
 
@@ -47,7 +49,7 @@ public enum EventOp: Hashable, Sendable {
 extension EventOp {
     enum PayloadKeys: String, CodingKey {
         case canvas, id, title, size, archived
-        case block, source, blocks, ids, group, relation, tag, target, text
+        case block, source, blocks, ids, group, relation, tag, target, text, style, zs
     }
 
     var name: String {
@@ -60,6 +62,8 @@ extension EventOp {
         case .blockAdd: return "block.add"
         case .blockTitle: return "block.title"
         case .blockText: return "block.text"
+        case .blockStyle: return "block.style"
+        case .blockZ: return "block.z"
         case .blockFrames: return "block.frames"
         case .blockDelete: return "block.delete"
         case .blockGroup: return "block.group"
@@ -96,8 +100,13 @@ extension EventOp {
         case .blockText(let id, let text):
             try c.encode(id, forKey: .id)
             try c.encode(text, forKey: .text)
+        case .blockStyle(let id, let style):
+            try c.encode(id, forKey: .id)
+            try c.encode(style, forKey: .style)
         case .blockFrames(let updates):
             try c.encode(updates, forKey: .blocks)
+        case .blockZ(let updates):
+            try c.encode(updates, forKey: .zs)
         case .blockDelete(let ids):
             try c.encode(ids, forKey: .ids)
         case .blockGroup(let ids, let group):
@@ -138,8 +147,12 @@ extension EventOp {
             return .blockTitle(try c.decode(BlockID.self, forKey: .id), try c.decodeIfPresent(String.self, forKey: .title))
         case "block.text":
             return .blockText(try c.decode(BlockID.self, forKey: .id), try c.decode(String.self, forKey: .text))
+        case "block.style":
+            return .blockStyle(try c.decode(BlockID.self, forKey: .id), try c.decode(BlockStyle.self, forKey: .style))
         case "block.frames":
             return .blockFrames(try c.decode([FrameUpdate].self, forKey: .blocks))
+        case "block.z":
+            return .blockZ(try c.decode([ZUpdate].self, forKey: .zs))
         case "block.delete":
             return .blockDelete(try c.decode([BlockID].self, forKey: .ids))
         case "block.group":

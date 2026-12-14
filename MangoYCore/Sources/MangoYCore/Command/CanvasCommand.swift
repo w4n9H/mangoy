@@ -57,7 +57,11 @@ public enum CanvasCommand: Sendable {
     case addBlock(canvas: CanvasID, kind: BlockKind, frame: Frame, title: String?, text: String, source: Source?)
     case renameBlockTitle(BlockID, String?)
     case updateBlockText(BlockID, String)
+    /// P1.7：外观**整体覆盖**（不是逐字段改）——一条命令 = 一条事件 = 一次撤销。
+    case setBlockStyle(BlockID, BlockStyle)
     case setFrames([FrameUpdate])
+    /// 前移/后移：一次动两块，必须合成一条事件（否则一次操作要撤两次）。
+    case setZ([ZUpdate])
     case deleteBlocks([BlockID])
     case setGroup(blocks: [BlockID], group: BlockID?)
     /// 复合命令：框住所选块建一个分组块并归组。**一个 ChangeSet**——

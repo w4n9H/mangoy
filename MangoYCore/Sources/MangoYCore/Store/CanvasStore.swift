@@ -446,6 +446,20 @@ public final class CanvasStore {
             }
             return Plan(canvasID: block.canvasID, ops: [.blockText(id, clamped.text)], notices: notices, newID: nil)
 
+        case .setBlockStyle(let id, let style):
+            guard let block = state.blocks[id] else { throw CommandError.blockNotFound(id) }
+            return Plan(canvasID: block.canvasID, ops: [.blockStyle(id, style)], newID: nil)
+
+        case .setZ(let updates):
+            guard let first = updates.first else { throw CommandError.emptySelection }
+            guard let firstBlock = state.blocks[first.id] else { throw CommandError.blockNotFound(first.id) }
+            let canvasID = firstBlock.canvasID
+            for update in updates {
+                guard let block = state.blocks[update.id] else { throw CommandError.blockNotFound(update.id) }
+                guard block.canvasID == canvasID else { throw CommandError.blocksFromDifferentCanvas }
+            }
+            return Plan(canvasID: canvasID, ops: [.blockZ(updates)], newID: nil)
+
         case .setFrames(let updates):
             guard let first = updates.first else { throw CommandError.emptySelection }
             guard let firstBlock = state.blocks[first.id] else { throw CommandError.blockNotFound(first.id) }

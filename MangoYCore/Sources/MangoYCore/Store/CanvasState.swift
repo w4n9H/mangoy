@@ -82,6 +82,18 @@ extension CanvasState {
             blocks[id]?.text = text
             if let canvasID = blocks[id]?.canvasID { touch(canvasID, at: event.ts) }
 
+        case .blockStyle(let id, let style):
+            blocks[id]?.style = style
+            if let canvasID = blocks[id]?.canvasID { touch(canvasID, at: event.ts) }
+
+        case .blockZ(let updates):
+            for update in updates {
+                guard var block = blocks[update.id] else { continue }
+                block.z = update.z
+                blocks[update.id] = block
+                touch(block.canvasID, at: event.ts)
+            }
+
         case .blockFrames(let updates):
             for update in updates {
                 guard var block = blocks[update.id] else { continue }
@@ -150,9 +162,9 @@ extension EventOp {
         case .canvasRename(let id, _), .canvasResize(let id, _), .canvasArchive(let id, _), .canvasDelete(let id):
             return id
         case .blockAdd(let block, _): return block.canvasID
-        case .blockTitle, .blockText:
+        case .blockTitle, .blockText, .blockStyle:
             return nil  // 由 reducer 从块反查，事件本身不必带
-        case .blockFrames, .blockDelete, .blockGroup:
+        case .blockFrames, .blockZ, .blockDelete, .blockGroup:
             return nil
         case .relationAdd(let relation): return relation.canvasID
         case .relationDelete: return nil

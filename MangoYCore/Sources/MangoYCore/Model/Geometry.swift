@@ -125,3 +125,28 @@ extension FrameUpdate: Codable {
         try c.encode(frame)
     }
 }
+
+/// block.z 的批量更新（前移/后移要换两块的 z，必须是**一条事件**——否则一次操作要撤两次）。
+public struct ZUpdate: Hashable, Sendable {
+    public var id: BlockID
+    public var z: Int
+
+    public init(id: BlockID, z: Int) {
+        self.id = id
+        self.z = z
+    }
+}
+
+extension ZUpdate: Codable {
+    public init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        id = try c.decode(BlockID.self)
+        z = try c.decode(Int.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.unkeyedContainer()
+        try c.encode(id)
+        try c.encode(z)
+    }
+}

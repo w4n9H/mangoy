@@ -38,7 +38,11 @@ public final class Projection {
             text TEXT NOT NULL DEFAULT '',
             source_id TEXT,
             group_id TEXT,
-            z INTEGER NOT NULL DEFAULT 0
+            z INTEGER NOT NULL DEFAULT 0,
+            shape TEXT NOT NULL DEFAULT 'card',
+            tint TEXT NOT NULL DEFAULT 'plain',
+            font_scale TEXT NOT NULL DEFAULT 'medium',
+            align TEXT NOT NULL DEFAULT 'leading'
         );
         CREATE TABLE IF NOT EXISTS sources(
             id TEXT PRIMARY KEY,
@@ -72,6 +76,19 @@ public final class Projection {
         CREATE INDEX IF NOT EXISTS idx_blocks_canvas ON blocks(canvas_id);
         CREATE INDEX IF NOT EXISTS idx_relations_canvas ON relations(canvas_id);
         """)
+
+        // 老库补列：`CREATE TABLE IF NOT EXISTS` 对已存在的表一个字都不会加。
+        // 这几列都是 DEFAULT 兜底，旧行直接取默认值，不需要回填。
+        try addColumnIfMissing("blocks", column: "shape", definition: "TEXT NOT NULL DEFAULT 'card'")
+        try addColumnIfMissing("blocks", column: "tint", definition: "TEXT NOT NULL DEFAULT 'plain'")
+        try addColumnIfMissing("blocks", column: "font_scale", definition: "TEXT NOT NULL DEFAULT 'medium'")
+        try addColumnIfMissing("blocks", column: "align", definition: "TEXT NOT NULL DEFAULT 'leading'")
+    }
+
+    private func addColumnIfMissing(_ table: String, column: String, definition: String) throws {
+        let existing = try box.rows("PRAGMA table_info(\(table));").compactMap { $0.count > 1 ? $0[1].stringValue : nil }
+        guard !existing.contains(column) else { return }
+        try box.execute("ALTER TABLE \(table) ADD COLUMN \(column) \(definition);")
     }
 
     // MARK: - 读
@@ -126,7 +143,8 @@ public final class Projection {
         }
 
         for row in try box.rows("""
-            SELECT id, canvas_id, kind, x, y, w, h, title, text, source_id, group_id, z FROM blocks;
+            SELECT id, canvas_id, kind, x, y, w, h, title, text, source_id, group_id, z,
+                   shape, tint, font_scale, align FROM blocks;
             """) {
             guard let id = makeID(BlockID.self, row[0]), let canvasID = makeID(CanvasID.self, row[1]) else { continue }
             state.blocks[id] = Block(
@@ -143,7 +161,13 @@ public final class Projection {
                 text: row[8].stringValue ?? "",
                 sourceID: makeID(SourceID.self, row[9]),
                 groupID: makeID(BlockID.self, row[10]),
-                z: Int(row[11].intValue ?? 0)
+                z: Int(row[11].intValue ?? 0),
+                style: BlockStyle(
+                    shape: row[12].stringValue.flatMap(BlockShape.init(rawValue:)) ?? .card,
+                    tint: row[13].stringValue.flatMap(BlockTint.init(rawValue:)) ?? .plain,
+                    fontScale: row[14].stringValue.flatMap(FontScale.init(rawValue:)) ?? .medium,
+                    align: row[15].stringValue.flatMap(BlockAlign.init(rawValue:)) ?? .leading
+                )
             )
         }
 
@@ -284,13 +308,16 @@ public final class Projection {
                 ])
             }
             try box.run("""
-                INSERT INTO blocks(id, canvas_id, kind, x, y, w, h, title, text, source_id, group_id, z)
-                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO blocks(id, canvas_id, kind, x, y, w, h, title, text, source_id, group_id, z,
+                                   shape, tint, font_scale, align)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     canvas_id = excluded.canvas_id, kind = excluded.kind,
                     x = excluded.x, y = excluded.y, w = excluded.w, h = excluded.h,
                     title = excluded.title, text = excluded.text,
-                    source_id = excluded.source_id, group_id = excluded.group_id, z = excluded.z;
+                    source_id = excluded.source_id, group_id = excluded.group_id, z = excluded.z,
+                    shape = excluded.shape, tint = excluded.tint,
+                    font_scale = excluded.font_scale, align = excluded.align;
                 """, [
                 .text(block.id.raw.uuidString), .text(block.canvasID.raw.uuidString), .text(block.kind.rawValue),
                 .real(block.frame.x), .real(block.frame.y), .real(block.frame.width), .real(block.frame.height),
@@ -298,6 +325,8 @@ public final class Projection {
                 block.sourceID.map { .text($0.raw.uuidString) } ?? .null,
                 block.groupID.map { .text($0.raw.uuidString) } ?? .null,
                 .int(Int64(block.z)),
+                .text(block.style.shape.rawValue), .text(block.style.tint.rawValue),
+                .text(block.style.fontScale.rawValue), .text(block.style.align.rawValue),
             ])
 
         case .blockTitle(let id, let title):
@@ -306,6 +335,20 @@ public final class Projection {
 
         case .blockText(let id, let text):
             try box.run("UPDATE blocks SET text = ? WHERE id = ?;", [.text(text), .text(id.raw.uuidString)])
+
+        case .blockStyle(let id, let style):
+            try box.run("UPDATE blocks SET shape = ?, tint = ?, font_scale = ?, align = ? WHERE id = ?;", [
+                .text(style.shape.rawValue), .text(style.tint.rawValue),
+                .text(style.fontScale.rawValue), .text(style.align.rawValue),
+                .text(id.raw.uuidString),
+            ])
+
+        case .blockZ(let updates):
+            for update in updates {
+                try box.run("UPDATE blocks SET z = ? WHERE id = ?;", [
+                    .int(Int64(update.z)), .text(update.id.raw.uuidString),
+                ])
+            }
 
         case .blockFrames(let updates):
             for update in updates {

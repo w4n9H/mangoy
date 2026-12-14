@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import MangoYCore
 
@@ -42,6 +43,13 @@ final class WorkspaceModel: ObservableObject {
         self.store = store
         // PRD 03：默认进入最近编辑的画布，而不是空白首页。
         self.selectedCanvas = store.canvases().first?.id
+        #if DEBUG
+        // 走查用：合成鼠标事件在本机沙箱里进不了窗口，只能靠这个口子把块选中看检查器
+        if ProcessInfo.processInfo.environment["MANGOY_DEBUG_SELECT"] == "1",
+           let canvas = selectedCanvas, let first = store.blocks(in: canvas).first {
+            self.selection = [first.id]
+        }
+        #endif
         // 启动时的一致性结论必须说出来一次：尤其"从索引恢复"与"索引落后已补齐"，
         // 静默处理等于把数据风险藏起来（P1 §6）。
         if let issue = store.bootIssues.first(where: { issue in
@@ -313,7 +321,9 @@ final class WorkspaceModel: ObservableObject {
 
     func addBlock(at center: CGPoint) {
         guard let canvas else { return }
-        let size = CGSize(width: 320, height: 180)
+        // 新块按"一行字 + 内边距"起，随后由内容量出真实高度（§7.8 第 1 条）。
+        // 固定 320×180 就是 boss 说的"一句话占一大块、大片留白"。
+        let size = CGSize(width: 320, height: Frame.minHeight)
         let frame = Frame(
             x: center.x - size.width / 2,
             y: center.y - size.height / 2,
@@ -353,6 +363,67 @@ final class WorkspaceModel: ObservableObject {
             )
         }
         apply(.setFrames(updates))
+    }
+
+    /// 内容量出来的高度落成一次 setFrames。**只有变化 > 2pt 才写**：
+    /// 亚像素抖动每次都发命令，画布会被无意义的事件塞满，撤销栈也会被冲掉。
+    func fitHeight(_ id: BlockID, _ height: CGFloat) {
+        guard let block = block(id), block.kind != .group else { return }
+        guard editingBlock != id else { return }
+        guard let canvas else { return }
+        let target = max(Frame.minHeight, height.rounded())
+        guard abs(target - block.frame.height) > 2 else { return }
+        let frame = Frame(
+            x: block.frame.x,
+            y: block.frame.y,
+            width: block.frame.width,
+            height: min(target, canvas.size.height - block.frame.y)
+        )
+        guard frame.height >= Frame.minHeight else { return }
+        apply(.setFrames([FrameUpdate(id: id, frame: frame)]))
+    }
+
+    // MARK: - 外观 / 顺序 / 复制（P1.7）
+
+    /// 检查器只对"单选一个非分组块"开放外观编辑：多选时改谁的样式都得猜。
+    var singleSelectedBlock: Block? {
+        guard selection.count == 1, let block = selectedBlocks.first, block.kind != .group else { return nil }
+        return block
+    }
+
+    func setStyle(_ style: BlockStyle) {
+        guard let block = singleSelectedBlock, block.style != style else { return }
+        apply(.setBlockStyle(block.id, style))
+    }
+
+    func bringForward() { reorder(by: 1) }
+    func sendBackward() { reorder(by: -1) }
+
+    private func reorder(by step: Int) {
+        guard let canvas, let block = singleSelectedBlock else { return }
+        let ordered = store.blocks(in: canvas.id)
+        guard let index = ordered.firstIndex(where: { $0.id == block.id }) else { return }
+        let target = index + step
+        guard ordered.indices.contains(target) else { return }
+        let other = ordered[target]
+        // 一次性换两块的 z：一条事件 = 一步撤销。z 相同时交换没有效果，故按"落位"赋值。
+        apply(.setZ([
+            ZUpdate(id: block.id, z: other.z),
+            ZUpdate(id: other.id, z: block.z)
+        ]))
+    }
+
+    /// ⌘C 复制正文（纯文本）。按画布顺序拼接，多选时块之间空一行。
+    func copySelectionText() {
+        let ordered = blocks.filter { selection.contains($0.id) }
+        let text = ordered.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        guard !text.isEmpty else {
+            flash("选中的块没有正文可复制")
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        flash(ordered.count > 1 ? "已复制 \(ordered.count) 个块的正文" : "已复制正文")
     }
 
     func resize(_ id: BlockID, to frame: Frame) {

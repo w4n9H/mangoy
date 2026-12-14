@@ -6,12 +6,17 @@ import MangoYCore
 /// 松手时才走 setFrames 命令（一次拖多个块 = 一个 ChangeSet = 一步撤销）。
 struct BlockCardView: View {
     @EnvironmentObject private var model: WorkspaceModel
+    @Environment(\.colorScheme) private var colorScheme
     let block: Block
 
     @GestureState private var dragOffset: CGSize = .zero
     @State private var resizePreview: Frame?
     @State private var draft: String?
     @State private var hovering = false
+    /// 量出来的内容高度（画布 pt，未乘 zoom）。**视图态**，不是数据。
+    @State private var contentHeight: CGFloat = 0
+    /// 长文折叠（视图态，不进事件流：重开画布恢复展开，§7.8）
+    @State private var expanded = false
 
     private var zoom: CGFloat { model.zoom }
     private var isSelected: Bool { model.selection.contains(block.id) }
@@ -20,14 +25,32 @@ struct BlockCardView: View {
     private var canvasSize: Size { model.canvas?.size ?? Size(CanvasDefaults.size) }
 
     var body: some View {
-        content
-            .frame(width: max(1, displayFrame.width * zoom), height: max(1, displayFrame.height * zoom))
-            .overlay(border)
+        VStack(spacing: 0) {
+            content
+                .frame(
+                    width: max(1, displayFrame.width * zoom),
+                    height: max(1, (isFolded ? shownHeight * zoom - barHeight : shownHeight * zoom)),
+                    alignment: .topLeading
+                )
+                .clipped()
+            // 折叠条**占位**而不是浮在文字上：浮层会把被切掉的那半行露在条底下
+            if isFolded {
+                foldBar.frame(height: barHeight)
+            }
+        }
+            .frame(width: max(1, displayFrame.width * zoom), height: max(1, shownHeight * zoom), alignment: .top)
+            .overlay(alignment: .bottomTrailing) { collapseChip }
+            .overlay { if isGroup { border } }
             .overlay(alignment: .topLeading) { handles }
+            .overlay(alignment: .topTrailing) {
+                if hovering || isSelected, !isEditing, !isGroup {
+                    moreMenu.padding(.top, 4 * zoom).padding(.trailing, 4 * zoom)
+                }
+            }
             .overlay(alignment: .trailing) { connectHandle }
             .position(
                 x: (displayFrame.x + displayFrame.width / 2) * zoom,
-                y: (displayFrame.y + displayFrame.height / 2) * zoom
+                y: (displayFrame.y + shownHeight / 2) * zoom
             )
             .offset(x: dragOffset.width, y: dragOffset.height)
             .gesture(moveGesture)
@@ -35,6 +58,7 @@ struct BlockCardView: View {
                 model.selection = [block.id]
                 guard model.canEdit else { return }
                 draft = block.text
+                expanded = true
                 model.editingBlock = block.id
             }
             .onTapGesture {
@@ -46,6 +70,16 @@ struct BlockCardView: View {
             }
             .onExitCommand { model.editingBlock = nil }
             .onHover { hovering = $0 }
+            .onPreferenceChange(BlockContentHeightKey.self) { height in
+                guard !isGroup else { return }
+                let rounded = height.rounded()
+                guard abs(rounded - contentHeight) > 0.5 else { return }
+                contentHeight = rounded
+                scheduleFit()
+            }
+            .onChange(of: isEditing) { _, editing in
+                if !editing { scheduleFit() }
+            }
     }
 
     // MARK: - 块菜单
@@ -56,6 +90,14 @@ struct BlockCardView: View {
                 .disabled(true)
                 .help("P2 开放：块会带上 Agent 抓取的来源")
             Divider()
+            Button("前移一层") {
+                model.selection = [block.id]
+                model.bringForward()
+            }
+            Button("后移一层") {
+                model.selection = [block.id]
+                model.sendBackward()
+            }
             Button("移到未分组") {
                 model.apply(.setGroup(blocks: [block.id], group: nil))
             }
@@ -104,47 +146,75 @@ struct BlockCardView: View {
 
     // MARK: - 内容
 
+    // MARK: - 内容
+
     @ViewBuilder
     private var content: some View {
-        if block.kind == .group {
+        if isGroup {
             groupContent
         } else {
             VStack(alignment: .leading, spacing: 4 * zoom) {
-                HStack(spacing: 4) {
-                    Image(systemName: iconName)
-                        .font(.system(size: 10 * zoom))
-                        .foregroundStyle(.secondary)
-                    if let title = block.title, !title.isEmpty {
-                        Text(title)
-                            .font(.system(size: 12 * zoom, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                    if hovering && !isEditing {
-                        moreMenu
-                    }
-                }
+                // 无标题的纯文本块不占一行 chrome：图标+省略号常驻会让每个块顶上多一条空白，
+                // 正是"字少也占一大块"的另一种形态
+                if hasHeader { header }
+                inner
+            }
+            .padding(padding)
+            .frame(width: max(1, displayFrame.width * zoom), alignment: .topLeading)
+            .foregroundStyle(palette.foreground)
+            .background(measure)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(BlockBackground(style: block.style, selected: isSelected))
+        }
+    }
 
-                if isEditing {
+    private var hasHeader: Bool {
+        block.kind != .text || !(block.title ?? "").isEmpty
+    }
+
+    private var header: some View {
+        HStack(spacing: 4) {
+            Image(systemName: iconName)
+                .font(.system(size: 10 * zoom))
+                .foregroundStyle(.secondary)
+            if let title = block.title, !title.isEmpty {
+                Text(title)
+                    .font(.system(size: 12 * zoom, weight: .medium))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private var inner: some View {
+        if isEditing {
+            // 编辑态显示源码（§7.8：不做块内富文本编辑，那是自己写 NSTextView 的活儿）。
+            // 底下垫一份不可见渲染，只用来把编辑器撑到真实内容高度。
+            draftRender
+                .opacity(0)
+                .overlay(
                     TextEditor(text: textBinding)
-                        .font(.system(size: 12 * zoom))
+                        .font(.system(size: fontSize, design: mono ? .monospaced : .default))
                         .scrollContentBackground(.hidden)
                         .background(Color.clear)
-                } else {
-                    Text(block.text.isEmpty ? "双击编辑" : block.text)
-                        .font(.system(size: 12 * zoom))
-                        .foregroundStyle(block.text.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
-                        .lineLimit(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(10 * zoom)
-            .background(
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color(nsColor: .controlBackgroundColor))
-            )
+                )
+        } else if block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Text("双击编辑 · 支持 # 标题 / - 列表 / **粗** / `代码`")
+                .font(.system(size: fontSize * 0.92))
+                .foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            MarkdownBlocksView(blocks: parse(block.text), style: block.style, zoom: zoom)
         }
+    }
+
+    /// 编辑时撑高度用：内容换成 draft，且空文本也要有一行，否则编辑器会塌成 0 高
+    private var draftRender: some View {
+        let text = draft ?? block.text
+        let shown = text.isEmpty ? " " : text
+        return MarkdownBlocksView(blocks: parse(shown), style: block.style, zoom: zoom)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var groupContent: some View {
@@ -164,6 +234,100 @@ struct BlockCardView: View {
             RoundedRectangle(cornerRadius: 10)
                 .fill(Color.secondary.opacity(0.06))
         )
+    }
+
+    // MARK: - 尺寸 / 外观
+
+    private var isGroup: Bool { block.kind == .group }
+    private var fontSize: CGFloat { BlockAppearance.baseSize(block.style.fontScale, zoom: zoom) }
+    private var mono: Bool { BlockAppearance.isMonospaced(block.style.shape) }
+    private var palette: BlockAppearance.Palette {
+        BlockAppearance.tint(block.style, dark: colorScheme == .dark)
+    }
+    private var padding: CGFloat { 10 * zoom }
+
+    /// 内容量出来的高度（画布 pt）。没量到之前先用模型里的高度，避免首帧跳到 min。
+    private var fullHeight: CGFloat {
+        guard contentHeight > 0 else { return displayFrame.height }
+        return max(Frame.minHeight, contentHeight)
+    }
+
+    private var foldLimit: CGFloat { BlockAppearance.foldHeight(size: fontSize) }
+    private var isFolded: Bool { !isGroup && !expanded && !isEditing && fullHeight > foldLimit + 8 }
+
+    private var shownHeight: CGFloat {
+        if isGroup { return displayFrame.height }
+        if isEditing { return max(displayFrame.height, fullHeight) }
+        return isFolded ? foldLimit : fullHeight
+    }
+
+    private var hiddenLines: Int {
+        max(1, Int(((fullHeight - foldLimit) / (fontSize * 1.45)).rounded(.up)))
+    }
+
+    private var barHeight: CGFloat { 18 * zoom }
+
+    private var foldBar: some View {
+        Button {
+            expanded = true
+            scheduleFit()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.down").font(.system(size: 9 * zoom, weight: .semibold))
+                Text("展开 · 还有 \(hiddenLines) 行").font(.system(size: 10 * zoom))
+            }
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(palette.background)
+            // 一条发丝线：让"内容在这里被截断"看起来是有意的，而不是块被切了一块
+            .overlay(alignment: .top) {
+                Rectangle().fill(palette.border).frame(height: 0.5)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 展开后收起：做成右下角小胶囊，只在悬停时出现，不占正文版面
+    @ViewBuilder
+    private var collapseChip: some View {
+        if !isGroup, expanded, !isEditing, fullHeight > foldLimit + 8, hovering {
+            Button {
+                expanded = false
+                scheduleFit()
+            } label: {
+                Text("收起")
+                    .font(.system(size: 10 * zoom))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6 * zoom)
+                    .padding(.vertical, 2 * zoom)
+                    .background(Capsule().fill(palette.background))
+                    .overlay(Capsule().strokeBorder(palette.border, lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
+            .padding(4 * zoom)
+        }
+    }
+
+    /// 量高度：挂在内层内容上（已含内边距），读到的是**未裁剪**的理想高度。
+    private var measure: some View {
+        GeometryReader { geo in
+            Color.clear.preference(key: BlockContentHeightKey.self, value: geo.size.height / zoom)
+        }
+    }
+
+    private func parse(_ text: String) -> [MarkdownBlock] {
+        MarkdownParser.parse(text)
+    }
+
+    /// 落高度：编辑中不写（每敲一个字发一条 setFrames 会把撤销栈冲干净）。
+    private func scheduleFit() {
+        guard !isEditing else { return }
+        let target = isFolded ? foldLimit : fullHeight
+        let id = block.id
+        let height = target
+        DispatchQueue.main.async {
+            model.fitHeight(id, height)
+        }
     }
 
     private var iconName: String {
@@ -188,11 +352,17 @@ struct BlockCardView: View {
 
     // MARK: - 手柄
 
+    /// 文字块高度由内容决定，只给左右手柄（拉高度会被下一次量高弹回去，那种"拉不动"最难受）；
+    /// 分组块没有内容，仍是 8 个手柄。
+    private var availableHandles: [ResizeHandle] {
+        isGroup ? ResizeHandle.allCases : [.left, .right]
+    }
+
     @ViewBuilder
     private var handles: some View {
         if isSelected && !isEditing {
             GeometryReader { geo in
-                ForEach(ResizeHandle.allCases) { handle in
+                ForEach(availableHandles) { handle in
                     Rectangle()
                         .fill(Color.accentColor)
                         .frame(width: 7, height: 7)
@@ -255,6 +425,14 @@ struct BlockCardView: View {
         }
         model.commitText(draft, for: block.id)
         self.draft = nil
+    }
+}
+
+/// 量出来的内容高度（画布 pt）。同名值取最大：嵌套渲染时内层也会上报。
+struct BlockContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 

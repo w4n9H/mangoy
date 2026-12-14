@@ -20,6 +20,12 @@ struct RootView: View {
             }
         }
         .frame(minWidth: 1100, minHeight: 720)
+        #if DEBUG
+        // 走查用：系统外观不能靠 osascript 切（没有自动化授权），用环境变量强制一次
+        .preferredColorScheme(
+            ProcessInfo.processInfo.environment["MANGOY_DEBUG_DARK"] == "1" ? .dark : nil
+        )
+        #endif
         .onAppear {
             #if DEBUG
             // 从终端直接跑二进制时不会自动到前台（LaunchServices 不知道这个实例），走查截图全靠它

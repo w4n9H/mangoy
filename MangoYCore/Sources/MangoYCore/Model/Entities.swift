@@ -32,6 +32,68 @@ public enum BlockKind: String, Hashable, Sendable, Codable, CaseIterable {
     case group
 }
 
+/// 块的外观（P1.7）。**只影响绘制，不参与内容语义**；但必须进事件流——
+/// 否则换台机器打开就不是同一张画布了。
+public struct BlockStyle: Hashable, Sendable, Codable {
+    public var shape: BlockShape
+    public var tint: BlockTint
+    public var fontScale: FontScale
+    public var align: BlockAlign
+
+    public static let `default` = BlockStyle(shape: .card, tint: .plain, fontScale: .medium, align: .leading)
+
+    public init(
+        shape: BlockShape = .card,
+        tint: BlockTint = .plain,
+        fontScale: FontScale = .medium,
+        align: BlockAlign = .leading
+    ) {
+        self.shape = shape
+        self.tint = tint
+        self.fontScale = fontScale
+        self.align = align
+    }
+}
+
+public enum BlockShape: String, Hashable, Sendable, Codable, CaseIterable {
+    case card      // 圆角矩形（默认）
+    case note      // 便签：左侧色条 + 轻微倾斜角
+    case quote     // 引述：左侧竖线 + 斜体正文
+    case pill      // 胶囊：大圆角，适合短标签
+    case code      // 代码：深底等宽
+}
+
+public enum BlockTint: String, Hashable, Sendable, Codable, CaseIterable {
+    case plain
+    case sand
+    case sage
+    case rose
+    case sky
+    case violet
+    case graphite
+}
+
+public enum FontScale: String, Hashable, Sendable, Codable, CaseIterable {
+    case small
+    case medium
+    case large
+
+    /// 与画布 zoom 相乘，二者独立
+    public var multiplier: CGFloat {
+        switch self {
+        case .small: return 0.86
+        case .medium: return 1
+        case .large: return 1.22
+        }
+    }
+}
+
+public enum BlockAlign: String, Hashable, Sendable, Codable, CaseIterable {
+    case leading
+    case center
+    case trailing
+}
+
 public struct Block: Hashable, Sendable, Codable, Identifiable {
     public var id: BlockID
     public var canvasID: CanvasID
@@ -43,6 +105,8 @@ public struct Block: Hashable, Sendable, Codable, Identifiable {
     public var sourceID: SourceID?
     public var groupID: BlockID?
     public var z: Int
+    /// P1.7 外观。老事件流里没有这个键，解码兜底成 `.default`。
+    public var style: BlockStyle
 
     public init(
         id: BlockID = BlockID(),
@@ -53,7 +117,8 @@ public struct Block: Hashable, Sendable, Codable, Identifiable {
         text: String = "",
         sourceID: SourceID? = nil,
         groupID: BlockID? = nil,
-        z: Int = 0
+        z: Int = 0,
+        style: BlockStyle = .default
     ) {
         self.id = id
         self.canvasID = canvasID
@@ -64,6 +129,7 @@ public struct Block: Hashable, Sendable, Codable, Identifiable {
         self.sourceID = sourceID
         self.groupID = groupID
         self.z = z
+        self.style = style
     }
 
     /// 超过 maxBlockText 的正文按 P1 §5.3 截断入库（全文落 blob 是 P1.5 的事）。
@@ -73,6 +139,42 @@ public struct Block: Hashable, Sendable, Codable, Identifiable {
         }
         let kept = String(text.prefix(CanvasDefaults.maxBlockText))
         return (kept, kept.count, true)
+    }
+}
+
+extension Block {
+    enum CodingKeys: String, CodingKey {
+        case id, canvasID, kind, frame, title, text, sourceID, groupID, z, style
+    }
+
+    /// 手写而不是合成：合成解码要求 `style` 键**存在**，磁盘上 P1.6 及以前的
+    /// 事件流里没有它 → 打开旧画布直接失败。这不是迁移问题，是"老数据必须还能开"。
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(BlockID.self, forKey: .id)
+        canvasID = try c.decode(CanvasID.self, forKey: .canvasID)
+        kind = try c.decode(BlockKind.self, forKey: .kind)
+        frame = try c.decode(Frame.self, forKey: .frame)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        sourceID = try c.decodeIfPresent(SourceID.self, forKey: .sourceID)
+        groupID = try c.decodeIfPresent(BlockID.self, forKey: .groupID)
+        z = try c.decodeIfPresent(Int.self, forKey: .z) ?? 0
+        style = try c.decodeIfPresent(BlockStyle.self, forKey: .style) ?? .default
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(canvasID, forKey: .canvasID)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(frame, forKey: .frame)
+        try c.encodeIfPresent(title, forKey: .title)
+        try c.encode(text, forKey: .text)
+        try c.encodeIfPresent(sourceID, forKey: .sourceID)
+        try c.encodeIfPresent(groupID, forKey: .groupID)
+        try c.encode(z, forKey: .z)
+        try c.encode(style, forKey: .style)
     }
 }
 
