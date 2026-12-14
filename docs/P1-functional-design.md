@@ -129,6 +129,7 @@ enum CanvasCommand {
     case setFrames([(UUID, CGRect)])          // 批量移动/缩放 → 一次 ChangeSet
     case deleteBlocks([UUID])
     case setGroup(blocks: [UUID], groupID: UUID?)
+    case groupBlocks([BlockID])               // 框住所选建组+归组，一个 ChangeSet（⌘G 一次撤销）
     case addRelation(from: UUID, to: UUID, label: RelationLabel, bidirectional: Bool)
     case deleteRelation(UUID)
     case setCanvasTags(CanvasID, [String])     // 覆盖式；传名字，同名标签全局复用
@@ -219,11 +220,13 @@ app_state  (key TEXT PK, value TEXT)      -- 最近打开画布、窗口尺寸�
 |---|---|---|
 | 左 · 画布库 | 240（可拖 200–320） | 搜索框（标题）、`+ 新建画布`、最近编辑列表（标题 · 相对时间 · 块数）、归档入口、标签区 |
 | 中 · 画布 | 自适应 | 画布容器 + 右下角缩放控件（当前 % / 适应内容 / 100%）+ 左下角"块数 12/200" |
-| 右 · 占位 | 300（P2 换成 Agent 面板） | P1 显示本画布信息：来源清单、关系清单、**"Agent · P2 开放"灰态区** |
+| 右 · 检查器 | **248，可整体收起**（⌥⌘I / 画布右上角按钮） | 画布信息、选中、标签；Agent 区**默认折叠成一行**，`.ultraThinMaterial` 让画布透出来（2026-12-14 boss 反馈：右栏原 300 太宽、Agent 位占版面） |
 
 导航：一级切换 `画布 / 图谱(禁用) / 搜索(禁用)`，禁用项带 tooltip "P4 开放"。**不做假页面**——点不动比假页面诚实。
 
 ### 7.2 画布
+
+> 实现现状（P1.3）：空白拖 = 平移；框选用 Shift 点选替代，矩形框选延后到 P1.6。滚轮缩放同样后置，先给捏合 + ⌘0/⌘1 + 右下角按钮。
 
 - 缩放 25%–400%，`Cmd+0` 适应内容，`Cmd+1` 回 100%；双指捏合 / 触控板；滚轮平移，`Cmd+滚轮` 缩放。
 - 拖空白处 = 框选；空格 + 拖 = 平移。
@@ -268,7 +271,7 @@ app_state  (key TEXT PK, value TEXT)      -- 最近打开画布、窗口尺寸�
 |---|---|---|
 | **P1.1** | Xcode 工程 + `MangoYCore` 空包 + `scripts/gate.sh` + 一条必然失败的占位断言 | `gate.sh` 能跑、能红、还原后能绿（先造反例） |
 | **P1.2** | 数据模型（data model，§4 的 struct；**不是 LLM 模型**，本阶段零网络零 Agent）+ `CanvasCommand` 校验 + `ChangeSet` + 内存 `CanvasStore` + 事件 encode/decode | `swift test`：边界/上限/关系去重/分组解组的正反用例各一条；事件编解码往返一致 |
-| **P1.3** | 三栏壳 + 有限画布渲染 + 块增删改移缩 + 缩放平移 + 边界 + 编组 | 手测：拖 3 块不越界、60% 以下只读、`Cmd+Z` 一次撤掉整组 |
+| **P1.3** | 三栏壳 + 有限画布渲染 + 块增删改移缩 + 缩放平移 + 边界 + 编组 ✅ 已实现（2026-12-14）：三栏（240 / 自适应 / 300）+ 8 手柄缩放 + 双击原地编辑 + 「<60% 只读预览」+ 捏合缩放 + ⌘0/⌘1 + `groupBlocks` 复合命令（⌘G 一次撤销）+ 默认打开最近画布并自动适应内容。**框选（marquee）与滚轮缩放未做**，挪到 P1.6 | 手测：拖 3 块不越界、60% 以下只读、`Cmd+Z` 一次撤掉整组 |
 | **P1.4** | 关系 + 标签 + 画布库（新建/重命名/复制/归档/删除/标题搜索） | 手测：建关系双向/单向显示正确；复制画布内容独立（改一个不影响另一个） |
 | **P1.5** | JSONL 写入与重放 + SQLite 投影 + 启动一致性检查 + 崩溃恢复 | `kill -9` 后重开不丢已落盘内容；删 JSONL 能从库恢复并提示；`last_seq` 落后自动重放（三条路径各验一次） |
 | **P1.6** | 快捷键、缩放下限编辑态、块数提示、空态、错误文案收口 | 手测清单 10 项全过 |

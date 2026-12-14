@@ -57,6 +57,9 @@ public enum CanvasCommand: Sendable {
     case setFrames([FrameUpdate])
     case deleteBlocks([BlockID])
     case setGroup(blocks: [BlockID], group: BlockID?)
+    /// 复合命令：框住所选块建一个分组块并归组。**一个 ChangeSet**——
+    /// 否则一次 Cmd+G 要按两次撤销（建组 + 编组），违反"一次操作一组"。
+    case groupBlocks([BlockID])
 
     case addRelation(from: BlockID, to: BlockID, label: RelationLabel, bidirectional: Bool)
     case deleteRelation(RelationID)

@@ -105,3 +105,30 @@ final class RelationAndGroupTests: XCTestCase {
         XCTAssertEqual(store.tags(of: second).map(\.name), ["Agent"])
     }
 }
+
+@MainActor
+final class GroupCommandTests: XCTestCase {
+    func testGroupBlocksIsOneUndoableStep() throws {
+        let store = TestRig.store()
+        let canvas = try TestRig.canvas(store)
+        let a = try TestRig.block(store, canvas: canvas, frame: Frame(x: 100, y: 100, width: 200, height: 100))
+        let b = try TestRig.block(store, canvas: canvas, frame: Frame(x: 400, y: 100, width: 200, height: 100))
+
+        let result = try store.apply(.groupBlocks([a, b]), now: TestRig.t0)
+        let groupID = BlockID(raw: try XCTUnwrap(result.newID))
+
+        XCTAssertEqual(result.changeSet.events.count, 2, "建组 + 编组必须同属一个 ChangeSet")
+        XCTAssertEqual(store.block(groupID)?.kind, .group)
+        XCTAssertEqual(store.block(a)?.groupID, groupID)
+        XCTAssertEqual(store.block(b)?.groupID, groupID)
+
+        let groupFrame = try XCTUnwrap(store.block(groupID)?.frame)
+        XCTAssertLessThanOrEqual(groupFrame.x, 100)
+        XCTAssertGreaterThanOrEqual(groupFrame.maxX, 600, "分组块要罩住两个子块")
+
+        try store.undo(canvas, now: TestRig.t0)
+        XCTAssertNil(store.block(groupID), "一次撤销要同时撤掉建组与编组")
+        XCTAssertNil(store.block(a)?.groupID)
+        XCTAssertNotNil(store.block(a))
+    }
+}

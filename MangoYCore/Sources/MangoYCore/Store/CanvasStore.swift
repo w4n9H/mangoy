@@ -16,7 +16,9 @@ public final class CanvasStore {
     private var undoStacks: [CanvasID: [UUID]] = [:]
     private var redoStacks: [CanvasID: [UUID]] = [:]
 
-    public init() {}
+    /// nonisolated：构造不碰任何隔离状态，但**默认参数是在非隔离上下文求值的**，
+    /// 不标这个的话 `WorkspaceModel(store: CanvasStore())` 的默认值会编不过。
+    nonisolated public init() {}
 
     // MARK: - 读
 
@@ -253,6 +255,37 @@ public final class CanvasStore {
             }
             ops.append(.blockDelete(ids))
             return Plan(canvasID: canvasID, ops: ops, newID: nil)
+
+        case .groupBlocks(let ids):
+            guard let firstID = ids.first else { throw CommandError.emptySelection }
+            guard let firstBlock = state.blocks[firstID] else { throw CommandError.blockNotFound(firstID) }
+            let canvasID = firstBlock.canvasID
+            guard let canvas = state.canvases[canvasID] else { throw CommandError.canvasNotFound(canvasID) }
+            guard state.blocks(in: canvasID).count < CanvasDefaults.blockLimit else {
+                throw CommandError.blockLimitReached(limit: CanvasDefaults.blockLimit)
+            }
+            var union: CGRect = .null
+            for id in ids {
+                guard let block = state.blocks[id] else { throw CommandError.blockNotFound(id) }
+                guard block.canvasID == canvasID else { throw CommandError.blocksFromDifferentCanvas }
+                union = union.union(block.frame.cgRect)
+            }
+            // 外扩 16pt 让分组块罩住子块；再夹进画布（宁可贴边，也不能建出越界的块）
+            let padded = union.insetBy(dx: -16, dy: -16)
+            let groupFrame = Frame(padded).clamped(to: canvas.size)
+            let group = Block(
+                canvasID: canvasID,
+                kind: .group,
+                frame: groupFrame,
+                title: nil,
+                text: "",
+                z: -1  // 分组块垫底，别挡住子块
+            )
+            return Plan(
+                canvasID: canvasID,
+                ops: [.blockAdd(group, nil), .blockGroup(ids: ids, group: group.id)],
+                newID: group.id.raw
+            )
 
         case .setGroup(let ids, let groupID):
             guard let firstID = ids.first else { throw CommandError.emptySelection }

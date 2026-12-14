@@ -60,7 +60,9 @@ fi
     echo "===== step2: xcodebuild (mangoy.app) ====="
 } >> "$LOG"
 xcodebuild -project mangoy.xcodeproj -scheme mangoy -configuration Debug \
-    -derivedDataPath "$DD" build >> "$LOG" 2>&1
+    -derivedDataPath "$DD" \
+    -IDEPackageSupportDisableManifestSandbox=YES \
+    build >> "$LOG" 2>&1
 RC_BUILD=$?
 # 告警只数 step2 段的：整份日志一起数会把 step1 的编译告警算到 App 头上（会误导）。
 WARNS=$(awk '/^===== step2:/{flag=1} flag' "$LOG" | grep -cE 'warning:')

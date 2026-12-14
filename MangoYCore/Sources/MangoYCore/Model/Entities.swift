@@ -1,6 +1,6 @@
 import Foundation
 
-public struct Canvas: Hashable, Sendable, Codable {
+public struct Canvas: Hashable, Sendable, Codable, Identifiable {
     public var id: CanvasID
     public var title: String
     public var size: Size
@@ -32,7 +32,7 @@ public enum BlockKind: String, Hashable, Sendable, Codable, CaseIterable {
     case group
 }
 
-public struct Block: Hashable, Sendable, Codable {
+public struct Block: Hashable, Sendable, Codable, Identifiable {
     public var id: BlockID
     public var canvasID: CanvasID
     public var kind: BlockKind
@@ -139,7 +139,7 @@ public struct Relation: Hashable, Sendable, Codable {
     }
 }
 
-public struct Tag: Hashable, Sendable, Codable {
+public struct Tag: Hashable, Sendable, Codable, Identifiable {
     public var id: TagID
     public var name: String
 

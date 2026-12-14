@@ -1,12 +1,97 @@
 import SwiftUI
+import MangoYCore
 
 @main
+@MainActor
 struct MangoYApp: App {
+    @StateObject private var model = WorkspaceModel(store: DebugSeed.makeStore())
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .frame(minWidth: 1100, minHeight: 720)
+            RootView()
+                .environmentObject(model)
+                .frame(minWidth: 1180, minHeight: 760)
         }
+        .defaultSize(width: 1560, height: 980)
+        .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified)
+        .commands {
+            CommandGroup(replacing: .undoRedo) {
+                Button("撤销") { model.undo() }
+                    .keyboardShortcut("z", modifiers: .command)
+                    .disabled(!model.canUndo || model.editingBlock != nil)
+                Button("重做") { model.redo() }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .disabled(!model.canRedo || model.editingBlock != nil)
+            }
+            CommandGroup(after: .newItem) {
+                Button("新建画布") { model.newCanvas() }
+                Button("新建文本块") { model.addBlock(at: centerOfCanvas) }
+                    .keyboardShortcut("t", modifiers: [.command, .shift])
+                    .disabled(model.canvas == nil)
+            }
+            CommandMenu("画布") {
+                Button("适应内容") { model.fit() }
+                    .keyboardShortcut("0", modifiers: .command)
+                Button("回到 100%") { model.zoomReset() }
+                    .keyboardShortcut("1", modifiers: .command)
+                Divider()
+                Button(model.inspectorVisible ? "收起右栏" : "展开右栏") {
+                    withAnimation(.easeInOut(duration: 0.18)) { model.inspectorVisible.toggle() }
+                }
+                .keyboardShortcut("i", modifiers: [.command, .option])
+                Divider()
+                Button("编组") { model.groupSelection() }
+                    .keyboardShortcut("g", modifiers: .command)
+                    .disabled(model.selection.count < 2)
+                Button("解组") { model.ungroupSelection() }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                    .disabled(model.selection.isEmpty)
+                Divider()
+                Button("删除选中块") { model.deleteSelection() }
+                    .keyboardShortcut(.delete, modifiers: [])
+                    .disabled(model.selection.isEmpty)
+            }
+        }
+    }
+
+    private var centerOfCanvas: CGPoint {
+        guard let canvas = model.canvas else { return .zero }
+        return CGPoint(x: canvas.size.width / 2, y: canvas.size.height / 2)
+    }
+}
+
+/// 仅开发期铺场：`MANGOY_DEMO=1` / 启动参数 `--demo` / 存在 /tmp/mangoy-demo 时，建一张带 4 个块的画布。
+/// 三个口子是因为 `open` 传参不可靠（实测 --args 有时到不了 argv），留一个文件开关最稳。
+/// 正常启动是空库——空态要先被真实用户看到，不能靠假数据撑场面。
+enum DebugSeed {
+    @MainActor
+    static func makeStore() -> CanvasStore {
+        let store = CanvasStore()
+        let wantsDemo = ProcessInfo.processInfo.environment["MANGOY_DEMO"] == "1"
+            || CommandLine.arguments.contains("--demo")
+            || FileManager.default.fileExists(atPath: "/tmp/mangoy-demo")
+        guard wantsDemo else { return store }
+        guard let created = try? store.apply(.createCanvas(title: "AI 时代的信息整理", size: Size(CanvasDefaults.size))),
+              let raw = created.newID
+        else { return store }
+        let canvas = CanvasID(raw: raw)
+
+        let samples: [(BlockKind, Frame, String, String)] = [
+            (.text, Frame(x: 160, y: 160, width: 460, height: 200), "问题", "信息很多，结构很少。链接、摘录和聊天记录彼此分散，难以形成完整理解。"),
+            (.webSummary, Frame(x: 680, y: 160, width: 460, height: 200), "来源 · 网页", "网页与文档是起点：保留标题、正文和来源，不把原文与结论混在一起。"),
+            (.text, Frame(x: 160, y: 420, width: 460, height: 200), "核心观点", "先形成结构，再决定保存什么。Agent 给初稿，人通过移动、连接与改写形成判断。"),
+            (.docSummary, Frame(x: 680, y: 420, width: 460, height: 200), "原则", "每个结论都能回到来源；没有依据时明确说明，不补写看似合理的答案。"),
+        ]
+        for (kind, frame, title, text) in samples {
+            _ = try? store.apply(.addBlock(canvas: canvas, kind: kind, frame: frame, title: title, text: text, source: nil))
+        }
+        let blocks = store.blocks(in: canvas)
+        if blocks.count >= 4 {
+            _ = try? store.apply(.addRelation(from: blocks[0].id, to: blocks[2].id, label: .supports, bidirectional: false))
+            _ = try? store.apply(.addRelation(from: blocks[1].id, to: blocks[3].id, label: .cites, bidirectional: false))
+            _ = try? store.apply(.setCanvasTags(canvas, ["知识管理", "方法论"]))
+        }
+        return store
     }
 }
