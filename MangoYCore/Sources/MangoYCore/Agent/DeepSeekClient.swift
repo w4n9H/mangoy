@@ -69,6 +69,9 @@ public enum DeepSeekError: Error, Equatable {
     case server(Int)
     case network(String)
     case decoding(String)
+    /// `/v1/tools/fetch` 读不出正文（403 策略拒 / 404 页面没了）。与"key 错""被挡"分开，
+    /// 因为这条的正确动作是**换链接**，不是换 key 或充值。
+    case fetchUnavailable(Int)
 
     public static func from(status: Int) -> DeepSeekError {
         switch status {
@@ -77,6 +80,15 @@ public enum DeepSeekError: Error, Equatable {
         case 402: return .insufficientBalance
         case 429: return .rateLimited
         default: return .server(status)
+        }
+    }
+
+    /// Fetch 的 403/404 不谈"key/策略"—— 是那一页读不出来，换一页就行（P2 §4.3 分流表）。
+    public static func from(status: Int, fetch: Bool) -> DeepSeekError {
+        guard fetch else { return from(status: status) }
+        switch status {
+        case 403, 404: return .fetchUnavailable(status)
+        default: return from(status: status)
         }
     }
 
@@ -100,6 +112,8 @@ public enum DeepSeekError: Error, Equatable {
         case .decoding(let snippet):
             let head = snippet.isEmpty ? "" : "：\(snippet)"
             return "DeepSeek 返回了读不懂的内容\(head)。"
+        case .fetchUnavailable(let code):
+            return "这个链接读不出正文（\(code)）。换一个链接，或者直接说想要什么。"
         }
     }
 }

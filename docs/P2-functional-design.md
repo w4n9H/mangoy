@@ -339,7 +339,7 @@ flash · 思考高 · 输入判定「主题」
 | 步 | 做什么 | 产出（能看到什么） | 门禁 |
 |---|---|---|---|
 | **P2.1** ✅ | 已实现（2026-12-14）：`DeepSeekClient` + `HTTPClient`（`URLSession`，协议注入供假传输）+ `SecretStore` / `KeychainSecretStore`（service `cn.mangoy.secrets`）+ 设置页「模型」页 | 存/清 key；真 key 实测「连通 · 可用模型 2 个（deepseek-flash / deepseek-v4-pro）」 | 单测 81 cases；真机 401 文案与真实 key 200 各一次 |
-| **P2.2** | `SearchClient` / `FetchClient` + `UrlGuard` | — | 单测（假传输）：408/429/5xx 重试后成功；402/403/404 **不重试**；内网地址 8 类各一条拒绝；URL > 8192 拒绝 |
+| **P2.2** ✅ | 已实现（2026-12-14）：`SearchClient` / `FetchClient` + `UrlGuard` + `RetryPolicy` / `TextBudget`；`DeepSeekError` 加 `.fetchUnavailable(403/404)` 一档 | 35 条新单测（假传输，零联网）；修掉两个真 bug：不可重试码被宽 `catch` 捞回又重试满 5 次、放弃前多睡一次 4s | 门禁绿：step1 117 用例（116 pass + 1 跳过）· step2 0 warning。**真 key 端到端留到 P2.5 手测**（本步只验参数与分流） |
 | **P2.3** | `CanvasDraft` 解码 + `CanvasDraftValidator` + 一次修复 | — | 单测：合法/缺键/越界/自环/重复边/13 段 各一条；修复请求只发一次 |
 | **P2.4** | `CanvasLayoutPacker` + 两趟量高 + 一次 `setFrames` | 假素材也能出一张排版干净的画布 | 单测：确定性、无重叠、界内；缩放下限断言 |
 | **P2.5** | `AgentInputBar` + 输入识别 + `AgentSession` 流水线编排 + 右栏步骤条 + 取消 + 计费读数 | 同一条输入条跑三种输入各一次 | 手测清单 §9 全过；`kill -9` 无残留 |
