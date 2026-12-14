@@ -1,0 +1,112 @@
+import Foundation
+
+/// 命令层的拒绝原因。**校验在这里做，不靠 UI 拦**——P2 的 Agent 走同一个入口，UI 拦不住的它一样要拦住。
+public enum CommandError: Error, Hashable, Sendable {
+    case canvasNotFound(CanvasID)
+    case blockNotFound(BlockID)
+    case relationNotFound(RelationID)
+    case tagNotFound(TagID)
+    case emptyCanvasTitle
+    case invalidCanvasSize(Size)
+    case blockLimitReached(limit: Int)
+    case frameOutsideCanvas(BlockID)
+    case frameTooSmall(BlockID)
+    case relationSameBlock
+    case relationCrossCanvas
+    case relationDuplicate(RelationLabel)
+    case groupTargetInvalid(BlockID)
+    case duplicateTagName(String)
+    case emptySelection
+    case blocksFromDifferentCanvas
+}
+
+extension CommandError: CustomStringConvertible {
+    public var description: String {
+        switch self {
+        case .canvasNotFound(let id): return "画布不存在: \(id)"
+        case .blockNotFound(let id): return "块不存在: \(id)"
+        case .relationNotFound(let id): return "关系不存在: \(id)"
+        case .tagNotFound(let id): return "标签不存在: \(id)"
+        case .emptyCanvasTitle: return "画布标题不能为空"
+        case .invalidCanvasSize(let s): return "画布尺寸超出允许范围: \(s.width)×\(s.height)"
+        case .blockLimitReached(let limit): return "画布块数已达上限 \(limit)"
+        case .frameOutsideCanvas(let id): return "块超出画布边界: \(id)"
+        case .frameTooSmall(let id): return "块尺寸小于下限（\(Int(Frame.minWidth))×\(Int(Frame.minHeight))）: \(id)"
+        case .relationSameBlock: return "关系两端不能是同一个块"
+        case .relationCrossCanvas: return "关系两端必须属于同一张画布"
+        case .relationDuplicate(let label): return "已存在同标签（\(label.rawValue)）的关系"
+        case .groupTargetInvalid(let id): return "目标不是分组块: \(id)"
+        case .duplicateTagName(let name): return "标签已存在: \(name)"
+        case .emptySelection: return "没有选中任何块"
+        case .blocksFromDifferentCanvas: return "这些块不属于同一张画布"
+        }
+    }
+}
+
+/// 唯一的编辑入口（D2）。UI 与 Agent 都只能发命令，不能直接改状态。
+public enum CanvasCommand: Sendable {
+    case createCanvas(title: String, size: Size)
+    case renameCanvas(CanvasID, String)
+    case resizeCanvas(CanvasID, Size)
+    case archiveCanvas(CanvasID, Bool)
+    case deleteCanvas(CanvasID)
+
+    case addBlock(canvas: CanvasID, kind: BlockKind, frame: Frame, title: String?, text: String, source: Source?)
+    case renameBlockTitle(BlockID, String?)
+    case updateBlockText(BlockID, String)
+    case setFrames([FrameUpdate])
+    case deleteBlocks([BlockID])
+    case setGroup(blocks: [BlockID], group: BlockID?)
+
+    case addRelation(from: BlockID, to: BlockID, label: RelationLabel, bidirectional: Bool)
+    case deleteRelation(RelationID)
+
+    /// 覆盖式打标签。传**名字**：同名标签全局复用，store 负责 find-or-create
+    /// （标签是跨画布对象，让 UI 先建再传 ID 只会多一步且容易建重复）。
+    case setCanvasTags(CanvasID, [String])
+}
+
+/// 一次命令产生的副作用提示（不阻断，只是告诉调用方"我替你改了点什么"）。
+public enum Notice: Hashable, Sendable {
+    case textTruncated(block: BlockID, kept: Int)
+    case canvasSizeClamped(from: Size, to: Size)
+}
+
+/// 一次操作的原子结果：变更集 + 新建对象 ID（若有）+ 提示。
+public struct ApplyResult: Sendable {
+    public let changeSet: ChangeSet
+    public let newID: UUID?
+    public let notices: [Notice]
+
+    public init(changeSet: ChangeSet, newID: UUID?, notices: [Notice]) {
+        self.changeSet = changeSet
+        self.newID = newID
+        self.notices = notices
+    }
+}
+
+/// 一组变更（一次拖拽 / 一次 Agent 回合的一步）。撤销的粒度就是它。
+public struct ChangeSet: Hashable, Sendable {
+    public var id: UUID
+    public var canvasID: CanvasID
+    public var origin: Origin
+    public var intent: String?
+    public var ts: Date
+    public var events: [Event]
+
+    public init(
+        id: UUID = UUID(),
+        canvasID: CanvasID,
+        origin: Origin,
+        intent: String? = nil,
+        ts: Date = Date(),
+        events: [Event] = []
+    ) {
+        self.id = id
+        self.canvasID = canvasID
+        self.origin = origin
+        self.intent = intent
+        self.ts = ts
+        self.events = events
+    }
+}

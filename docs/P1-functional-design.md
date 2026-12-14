@@ -47,7 +47,7 @@ MangoYCore/                      Package.swift (platforms: .macOS(.v14))
   Sources/MangoYCore/
     Model/      Canvas.swift Block.swift Relation.swift Tag.swift Source.swift Frame.swift
     Command/    CanvasCommand.swift ChangeSet.swift
-    Store/      CanvasStore.swift (actor) · UndoStack.swift · Selection.swift
+    Store/      CanvasStore.swift (@MainActor final class) · CanvasState.swift
     Journal/    EventLog.swift (JSONL 追加/读取/重放) · Event.swift
     Projection/ Projection.swift (SQLite 投影 + 重建) · SQLiteBox.swift (~150 行薄封装)
   Tests/MangoYCoreTests/
@@ -131,12 +131,14 @@ enum CanvasCommand {
     case setGroup(blocks: [UUID], groupID: UUID?)
     case addRelation(from: UUID, to: UUID, label: RelationLabel, bidirectional: Bool)
     case deleteRelation(UUID)
-    case setCanvasTags([UUID])                 // 覆盖式
-    case renameBlockTitle(UUID, String)        // webSummary/docSummary 的标题行
+    case setCanvasTags(CanvasID, [String])     // 覆盖式；传名字，同名标签全局复用
+    case renameBlockTitle(BlockID, String?)    // webSummary/docSummary 的标题行
 }
 ```
 
-UI 只发命令；`CanvasStore`（actor）校验 → 生成 `ChangeSet` → 追加事件 → 更新内存 → 通知投影。
+UI 只发命令；`CanvasStore`（@MainActor final class）校验 → 生成 `ChangeSet` → 追加事件 → 折叠进内存状态 → 通知投影。
+
+> 为什么不是 actor：状态要被 SwiftUI 直接读来渲染，actor 会把每次读都变成 async 跳转。单窗口 App 的写入本来就在主线程，`@MainActor` 已经给足保证；撤销时的重建也用同步代码，省掉一层 async 传染。
 
 ```swift
 struct ChangeSet {
@@ -265,7 +267,7 @@ app_state  (key TEXT PK, value TEXT)      -- 最近打开画布、窗口尺寸�
 | 步骤 | 内容 | 独立验收 |
 |---|---|---|
 | **P1.1** | Xcode 工程 + `MangoYCore` 空包 + `scripts/gate.sh` + 一条必然失败的占位断言 | `gate.sh` 能跑、能红、还原后能绿（先造反例） |
-| **P1.2** | 模型 + `CanvasCommand` 校验 + `ChangeSet` + 内存 `CanvasStore` + 事件 encode/decode | `swift test`：边界/上限/关系去重/分组解组的正反用例各一条；事件编解码往返一致 |
+| **P1.2** | 数据模型（data model，§4 的 struct；**不是 LLM 模型**，本阶段零网络零 Agent）+ `CanvasCommand` 校验 + `ChangeSet` + 内存 `CanvasStore` + 事件 encode/decode | `swift test`：边界/上限/关系去重/分组解组的正反用例各一条；事件编解码往返一致 |
 | **P1.3** | 三栏壳 + 有限画布渲染 + 块增删改移缩 + 缩放平移 + 边界 + 编组 | 手测：拖 3 块不越界、60% 以下只读、`Cmd+Z` 一次撤掉整组 |
 | **P1.4** | 关系 + 标签 + 画布库（新建/重命名/复制/归档/删除/标题搜索） | 手测：建关系双向/单向显示正确；复制画布内容独立（改一个不影响另一个） |
 | **P1.5** | JSONL 写入与重放 + SQLite 投影 + 启动一致性检查 + 崩溃恢复 | `kill -9` 后重开不丢已落盘内容；删 JSONL 能从库恢复并提示；`last_seq` 落后自动重放（三条路径各验一次） |

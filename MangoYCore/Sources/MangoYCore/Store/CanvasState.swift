@@ -1,0 +1,164 @@
+import Foundation
+
+/// 由事件流推导出来的完整内存状态。**它永远不是真相**（真相是 JSONL），随时可由事件重放重建。
+public struct CanvasState: Sendable {
+    public var canvases: [CanvasID: Canvas] = [:]
+    public var blocks: [BlockID: Block] = [:]
+    public var relations: [RelationID: Relation] = [:]
+    public var sources: [SourceID: Source] = [:]
+    public var tags: [TagID: Tag] = [:]
+    public var tagsByCanvas: [CanvasID: Set<TagID>] = [:]
+    public var lastSeqByCanvas: [CanvasID: Int] = [:]
+
+    public init() {}
+
+    public func blocks(in canvasID: CanvasID) -> [Block] {
+        blocks.values
+            .filter { $0.canvasID == canvasID }
+            .sorted { ($0.z, $0.id.raw.uuidString) < ($1.z, $1.id.raw.uuidString) }
+    }
+
+    public func relations(in canvasID: CanvasID) -> [Relation] {
+        relations.values.filter { $0.canvasID == canvasID }
+    }
+
+    public func tags(of canvasID: CanvasID) -> [Tag] {
+        (tagsByCanvas[canvasID] ?? []).compactMap { tags[$0] }.sorted { $0.name < $1.name }
+    }
+
+    public func tag(named name: String) -> Tag? {
+        tags.values.first { $0.name == name }
+    }
+
+    public func relations(touching blockID: BlockID) -> [Relation] {
+        relations.values.filter { $0.from == blockID || $0.to == blockID }
+    }
+}
+
+extension CanvasState {
+    /// 单条事件折叠。**只看事件、不看命令**——重放与实时更新因此是同一套逻辑。
+    public mutating func apply(_ event: Event) {
+        let canvasID = event.op.canvasID
+        switch event.op {
+        case .canvasCreate(let canvas):
+            canvases[canvas.id] = canvas
+            tagsByCanvas[canvas.id] = tagsByCanvas[canvas.id] ?? []
+
+        case .canvasRename(let id, let title):
+            canvases[id]?.title = title
+            touch(id, at: event.ts)
+
+        case .canvasResize(let id, let size):
+            canvases[id]?.size = size
+            touch(id, at: event.ts)
+
+        case .canvasArchive(let id, let archived):
+            canvases[id]?.archived = archived
+            touch(id, at: event.ts)
+
+        case .canvasDelete(let id):
+            for blockID in blocks.filter({ $0.value.canvasID == id }).map(\.key) {
+                blocks.removeValue(forKey: blockID)
+            }
+            for relationID in relations.filter({ $0.value.canvasID == id }).map(\.key) {
+                relations.removeValue(forKey: relationID)
+            }
+            tagsByCanvas[id] = nil
+            lastSeqByCanvas[id] = nil
+            canvases[id] = nil
+
+        case .blockAdd(let block, let source):
+            blocks[block.id] = block
+            if let source {
+                sources[source.id] = source
+            }
+            touch(block.canvasID, at: event.ts)
+
+        case .blockTitle(let id, let title):
+            blocks[id]?.title = title
+            if let canvasID = blocks[id]?.canvasID { touch(canvasID, at: event.ts) }
+
+        case .blockText(let id, let text):
+            blocks[id]?.text = text
+            if let canvasID = blocks[id]?.canvasID { touch(canvasID, at: event.ts) }
+
+        case .blockFrames(let updates):
+            for update in updates {
+                guard var block = blocks[update.id] else { continue }
+                block.frame = update.frame
+                blocks[update.id] = block
+                touch(block.canvasID, at: event.ts)
+            }
+
+        case .blockDelete(let ids):
+            var touched: Set<CanvasID> = []
+            for blockID in ids {
+                if let block = blocks.removeValue(forKey: blockID) {
+                    touched.insert(block.canvasID)
+                }
+                for relationID in relations.filter({ $0.value.from == blockID || $0.value.to == blockID }).map(\.key) {
+                    relations.removeValue(forKey: relationID)
+                }
+            }
+            for id in touched { touch(id, at: event.ts) }
+
+        case .blockGroup(let ids, let group):
+            for blockID in ids {
+                blocks[blockID]?.groupID = group
+                if let canvasID = blocks[blockID]?.canvasID { touch(canvasID, at: event.ts) }
+            }
+
+        case .relationAdd(let relation):
+            relations[relation.id] = relation
+            touch(relation.canvasID, at: event.ts)
+
+        case .relationDelete(let id):
+            if let relation = relations.removeValue(forKey: id) {
+                touch(relation.canvasID, at: event.ts)
+            }
+
+        case .tagCreate(let tag):
+            tags[tag.id] = tag
+
+        case .tagsSet(let id, let tagIDs):
+            tagsByCanvas[id] = Set(tagIDs)
+            touch(id, at: event.ts)
+
+        case .undo, .redo:
+            break  // 只影响"跳过哪些 ChangeSet"，由重放器处理
+        }
+
+        if let canvasID, let seq = lastSeqByCanvas[canvasID] {
+            lastSeqByCanvas[canvasID] = max(seq, event.seq)
+        } else if let canvasID {
+            lastSeqByCanvas[canvasID] = event.seq
+        }
+    }
+
+    private mutating func touch(_ id: CanvasID, at ts: Date) {
+        guard var canvas = canvases[id] else { return }
+        canvas.updatedAt = ts
+        canvases[id] = canvas
+    }
+}
+
+extension EventOp {
+    /// 事件归属于哪张画布（tag.create 这类全局事件返回 nil）。
+    var canvasID: CanvasID? {
+        switch self {
+        case .canvasCreate(let canvas): return canvas.id
+        case .canvasRename(let id, _), .canvasResize(let id, _), .canvasArchive(let id, _), .canvasDelete(let id):
+            return id
+        case .blockAdd(let block, _): return block.canvasID
+        case .blockTitle, .blockText:
+            return nil  // 由 reducer 从块反查，事件本身不必带
+        case .blockFrames, .blockDelete, .blockGroup:
+            return nil
+        case .relationAdd(let relation): return relation.canvasID
+        case .relationDelete: return nil
+        case .tagCreate: return nil
+        case .tagsSet(let id, _): return id
+        case .undo, .redo: return nil
+        }
+    }
+}

@@ -62,7 +62,8 @@ fi
 xcodebuild -project mangoy.xcodeproj -scheme mangoy -configuration Debug \
     -derivedDataPath "$DD" build >> "$LOG" 2>&1
 RC_BUILD=$?
-WARNS=$(grep -cE 'warning:' "$LOG")
+# 告警只数 step2 段的：整份日志一起数会把 step1 的编译告警算到 App 头上（会误导）。
+WARNS=$(awk '/^===== step2:/{flag=1} flag' "$LOG" | grep -cE 'warning:')
 if [[ $RC_BUILD -eq 0 ]]; then
     echo "step2 PASS  xcodebuild build · warnings=${WARNS}"
 else
@@ -73,7 +74,9 @@ fi
 # ── 汇总 ──────────────────────────────────────────────────────────
 if [[ $FAILED -ne 0 ]]; then
     echo "---- 失败摘要（完整日志: ${LOG}）----"
-    grep -E 'error:|^Test Case .* failed|warning:' "$LOG" | head -20
+    # 只抓"带文件位置的 error"与失败的用例：`error:` 裸行会有 SPM manifest 的环境噪音
+    # （sandbox 降级前的第一次尝试），那不是本次要修的东西。
+    grep -E '^(/|Test Case .* failed)|: error: ' "$LOG" | head -20
     exit 1
 fi
 
