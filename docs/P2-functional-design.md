@@ -341,7 +341,7 @@ flash · 思考高 · 输入判定「主题」
 | **P2.1** ✅ | 已实现（2026-12-14）：`DeepSeekClient` + `HTTPClient`（`URLSession`，协议注入供假传输）+ `SecretStore` / `KeychainSecretStore`（service `cn.mangoy.secrets`）+ 设置页「模型」页 | 存/清 key；真 key 实测「连通 · 可用模型 2 个（deepseek-flash / deepseek-v4-pro）」 | 单测 81 cases；真机 401 文案与真实 key 200 各一次 |
 | **P2.2** ✅ | 已实现（2026-12-14）：`SearchClient` / `FetchClient` + `UrlGuard` + `RetryPolicy` / `TextBudget`；`DeepSeekError` 加 `.fetchUnavailable(403/404)` 一档 | 35 条新单测（假传输，零联网）；修掉两个真 bug：不可重试码被宽 `catch` 捞回又重试满 5 次、放弃前多睡一次 4s | 门禁绿：step1 117 用例（116 pass + 1 跳过）· step2 0 warning。**真 key 端到端留到 P2.5 手测**（本步只验参数与分流） |
 | **P2.3** ✅ | 已实现（2026-12-14）：`CanvasDraft` / `DraftRole` / `DraftIssue` / `CanvasDraftValidator` / `DraftAssembler`（一次修复）/ `DraftFallback` | 28 条新单测；**坑**：`any is Bool` 会把 `NSNumber` 的 0/1 认成布尔，关系 from=0/to=1 全被丢（改用 `CFBooleanGetTypeID` 区分） | 门禁绿：step1 145 用例（144 pass + 1 跳过）· step2 0 warning。合法/缺键/越界/自环/重复边/13 段各一条；修复请求只发一次（spy 计次） |
-| **P2.4** | `CanvasLayoutPacker` + 两趟量高 + 一次 `setFrames` | 假素材也能出一张排版干净的画布 | 单测：确定性、无重叠、界内；缩放下限断言 |
+| **P2.4** ✅ | 已实现（2026-12-14）：`CanvasLayoutPacker`（确定性排版 + 两趟量高）+ `DraftComposer`（lead 用 violet、citation 固定 code/graphite/small）+ `store.applyTurn` / `continueTurn`（一轮一条 ChangeSet；第二趟 `setFrames` **追加进同一条**，不新增撤销步） | `MANGOY_FAKE_DRAFT=1` 铺出一张 6 块 2 列画布（缩放 97%，lead 跨列、citation 深底垫底、关系 4 条） | 16 条新单测（确定性/无重叠/界内/列宽 340→300→260/一次撤销全撤/失败零残留）；临时库实测 21 条事件**同一个 cs** |
 | **P2.5** | `AgentInputBar` + 输入识别 + `AgentSession` 流水线编排 + 右栏步骤条 + 取消 + 计费读数 | 同一条输入条跑三种输入各一次 | 手测清单 §9 全过；`kill -9` 无残留 |
 | **P2.6** | 失败路径收口（六种）+ 空态/错误文案 + 文档回填 | 断网、错 key、无余额都能说人话 | 六种失败各手测一次，画布零残留 |
 

@@ -224,13 +224,114 @@ public final class CanvasStore {
         return try appendBookkeeping(op: .redo(target), canvasID: canvasID, now: now)
     }
 
+    // MARK: - 一轮一条 ChangeSet（P2 §5.2）
+
+    /// 一次「Agent 回合」= **一条 ChangeSet**：`createCanvas` + `addBlock`×n + `addRelation`×m + `setFrames`
+    /// 共用一个 `cs` id，用户按一次 ⌘Z 就撤干净。
+    ///
+    /// 为什么不做成 n 次 `apply`：撤销粒度就是 ChangeSet，n 条 = 要撤 n 次（§5.2 的取舍表）。
+    /// 为什么不加新事件类型：`build` 里只放 P1 已有的命令，产出的还是同样的 `EventOp`，
+    /// 只是共用 `cs` —— 没多一条写路径，重放/投影代码零改动。
+    /// 失败语义：任何一步抛错就 `rebuild` 回去（此时还没写盘，重建即回滚），画布零残留。
+    public func applyTurn(
+        origin: Origin = .human,
+        intent: String? = nil,
+        now: Date = Date(),
+        _ build: (TurnBuilder) throws -> Void
+    ) throws -> ApplyResult {
+        let builder = TurnBuilder(store: self, origin: origin, intent: intent, now: now)
+        do {
+            try build(builder)
+            return try finish(builder)
+        } catch {
+            rollback(builder)
+            throw error
+        }
+    }
+
+    /// 把一条命令折进当前回合：校验照走 `makePlan`，ops **立刻折进 state**（后面的命令才看得到
+    /// 前面刚建的块），但事件先攒着 —— 一次落盘、一个 `cs`。
+    fileprivate func step(_ command: CanvasCommand, in builder: TurnBuilder, now: Date) throws -> Plan {
+        let plan = try makePlan(command, now: now)
+        if let existing = builder.canvasID, existing != plan.canvasID {
+            // 一轮只写一张画布：跨画布的事件没法共用一个 ChangeSet
+            throw CommandError.blocksFromDifferentCanvas
+        }
+        builder.canvasID = plan.canvasID
+        builder.notices += plan.notices
+        if builder.firstNewID == nil { builder.firstNewID = plan.newID }
+        builder.touched.insert(plan.canvasID)
+
+        var seq = builder.seq ?? nextSeq(for: plan.canvasID)
+        for op in plan.ops {
+            let event = Event(seq: seq, ts: now, cs: builder.changeSetID, origin: builder.origin, op: op)
+            builder.events.append(event)
+            state.apply(event)
+            seq += 1
+        }
+        builder.seq = seq
+        state.lastSeqByCanvas[plan.canvasID] = seq - 1
+        return plan
+    }
+
+    /// 第二趟（量高后的 `setFrames`）**追加进同一个 ChangeSet**：不新增撤销条目。
+    ///
+    /// §3.4 要的是"两次落块都在同一个 ChangeSet 里，用户只看到一次撤销"，而量高必须在块视图
+    /// 出现之后才做得到 —— 同一次同步调用里完成不了，只能分两次写、共用一个 `cs`。
+    /// 这一轮若已被撤销，直接不写（否则撤销过的内容会诈尸）。
+    @discardableResult
+    public func continueTurn(
+        _ changeSetID: UUID,
+        canvasID: CanvasID,
+        origin: Origin = .human,
+        intent: String? = nil,
+        now: Date = Date(),
+        _ build: (TurnBuilder) throws -> Void
+    ) throws -> ApplyResult? {
+        if undoneChanges[canvasID]?.contains(changeSetID) == true { return nil }
+        let builder = TurnBuilder(store: self, origin: origin, intent: intent, now: now,
+                                  changeSetID: changeSetID, canvasID: canvasID, pushesUndo: false)
+        do {
+            try build(builder)
+            return try finish(builder)
+        } catch {
+            rollback(builder)
+            throw error
+        }
+    }
+
+    fileprivate func finish(_ builder: TurnBuilder) throws -> ApplyResult {
+        guard let canvasID = builder.canvasID, !builder.events.isEmpty else {
+            throw CommandError.emptySelection
+        }
+        let changeSet = ChangeSet(id: builder.changeSetID,
+                                  canvasID: canvasID,
+                                  origin: builder.origin,
+                                  intent: builder.intent,
+                                  ts: builder.now,
+                                  events: builder.events)
+        journal[canvasID, default: []].append(contentsOf: builder.events)
+        // 与单条 apply 同样的收尾：重做栈清空、撤销栈入一条、落盘一次
+        redoStacks[canvasID] = []
+        if builder.pushesUndo {
+            pushUndo(changeSet.id, for: canvasID)
+        }
+        persist(changeSet)
+        return ApplyResult(changeSet: changeSet, newID: builder.firstNewID, notices: builder.notices)
+    }
+
+    fileprivate func rollback(_ builder: TurnBuilder) {
+        for canvasID in builder.touched { rebuild(canvasID) }
+    }
+
     // MARK: - 内部
 
-    private struct Plan {
-        var canvasID: CanvasID
-        var ops: [EventOp]
-        var notices: [Notice] = []
-        var newID: UUID?
+    /// fileprivate：`applyTurn` 的构建器要能拿到 plan 的 newID / notices（同文件内）
+    fileprivate struct Plan {
+        fileprivate var canvasID: CanvasID
+        fileprivate var ops: [EventOp]
+        fileprivate var notices: [Notice] = []
+        fileprivate var newID: UUID?
     }
 
     private func nextSeq(for canvasID: CanvasID) -> Int {
@@ -582,5 +683,91 @@ public final class CanvasStore {
             ops.append(.tagsSet(canvasID, tagIDs))
             return Plan(canvasID: canvasID, ops: ops, newID: nil)
         }
+    }
+}
+
+// MARK: - 回合构建器
+
+/// `applyTurn` 里拿到的构建器：每个方法就是一条 P1 已有命令，**共用一个 ChangeSet**。
+///
+/// 为什么要它：`addRelation` 需要 `BlockID`，而 `addBlock` 的 ID 是 store 分配的 ——
+/// 不在同一次调用里拿，就只能先建块再建关系，那是两条 ChangeSet（撤两次）。
+@MainActor
+public final class TurnBuilder {
+    fileprivate let changeSetID: UUID
+    fileprivate let origin: Origin
+    fileprivate let intent: String?
+    fileprivate let now: Date
+    fileprivate let pushesUndo: Bool
+
+    fileprivate var canvasID: CanvasID?
+    fileprivate var events: [Event] = []
+    fileprivate var notices: [Notice] = []
+    fileprivate var firstNewID: UUID?
+    fileprivate var seq: Int?
+    fileprivate var touched: Set<CanvasID> = []
+
+    private unowned let store: CanvasStore
+
+    fileprivate init(store: CanvasStore, origin: Origin, intent: String?, now: Date,
+                     changeSetID: UUID = UUID(), canvasID: CanvasID? = nil, pushesUndo: Bool = true) {
+        self.store = store
+        self.origin = origin
+        self.intent = intent
+        self.now = now
+        self.changeSetID = changeSetID
+        self.canvasID = canvasID
+        self.pushesUndo = pushesUndo
+    }
+
+    /// 本轮要写的画布（第一条命令定下来，后面必须一致）。
+    public var canvas: CanvasID? { canvasID }
+
+    @discardableResult
+    public func createCanvas(title: String, size: Size) throws -> CanvasID {
+        let plan = try store.step(.createCanvas(title: title, size: size), in: self, now: now)
+        guard let raw = plan.newID else { throw CommandError.canvasNotFound(CanvasID()) }
+        return CanvasID(raw: raw)
+    }
+
+    @discardableResult
+    public func addBlock(canvas: CanvasID? = nil,
+                         kind: BlockKind,
+                         frame: Frame,
+                         title: String? = nil,
+                         text: String,
+                         source: Source? = nil) throws -> BlockID {
+        guard let canvasID = canvas ?? self.canvasID else { throw CommandError.emptySelection }
+        let plan = try store.step(.addBlock(canvas: canvasID, kind: kind, frame: frame,
+                                            title: title, text: text, source: source),
+                                  in: self, now: now)
+        guard let raw = plan.newID else { throw CommandError.blockNotFound(BlockID()) }
+        return BlockID(raw: raw)
+    }
+
+    public func setStyle(_ style: BlockStyle, for block: BlockID) throws {
+        _ = try store.step(.setBlockStyle(block, style), in: self, now: now)
+    }
+
+    public func addRelation(from: BlockID, to: BlockID,
+                            label: RelationLabel, bidirectional: Bool = false) throws {
+        _ = try store.step(.addRelation(from: from, to: to, label: label, bidirectional: bidirectional),
+                           in: self, now: now)
+    }
+
+    /// 第二趟量高后**一次**写回全部 frame（§3.4 第 3 条：一次 setFrames 就是一步撤销）。
+    public func setFrames(_ updates: [FrameUpdate]) throws {
+        guard !updates.isEmpty else { return }
+        _ = try store.step(.setFrames(updates), in: self, now: now)
+    }
+
+    public func setTags(_ names: [String]) throws {
+        guard let canvasID = self.canvasID else { throw CommandError.emptySelection }
+        _ = try store.step(.setCanvasTags(canvasID, names), in: self, now: now)
+    }
+
+    public func rename(_ title: String) throws {
+        guard let canvasID = self.canvasID else { throw CommandError.emptySelection }
+        _ = try store.step(.renameCanvas(canvasID, title), in: self, now: now)
     }
 }

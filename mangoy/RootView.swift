@@ -34,6 +34,12 @@ struct RootView: View {
             NSApp.activate(ignoringOtherApps: true)
             #endif
         }
+        .task {
+            // P2.4 走查口子：`MANGOY_FAKE_DRAFT=1` 时用手写 draft 铺一张画布（不联网）
+            guard FakeDraft.isEnabled else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            FakeDraft.installIfNeeded(model)
+        }
         .overlay(alignment: .bottom) {
             Text(model.noticeMessage ?? " ")
                 .font(.system(size: 11))

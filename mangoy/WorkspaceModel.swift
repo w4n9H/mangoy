@@ -191,6 +191,49 @@ final class WorkspaceModel: ObservableObject {
     @Published var noticeMessage: String?
     private var noticeTask: Task<Void, Never>?
 
+    /// 生成后的**量高收集器**（P2 §3.4）：设了它，`fitHeight` 只上报、不改 frame ——
+    /// 第二趟要收齐所有块再 `一次 setFrames`，逐块写回会把一整轮拆成十几个撤销步。
+    var measureSink: ((BlockID, CGFloat) -> Void)?
+
+    // MARK: - Agent 一轮（P2 §5.2：一个 ChangeSet、一次撤销）
+
+    @discardableResult
+    func applyTurn(origin: Origin = .human,
+                   intent: String? = nil,
+                   _ build: (TurnBuilder) throws -> Void) -> ApplyResult? {
+        do {
+            let result = try store.applyTurn(origin: origin, intent: intent, build)
+            revision += 1
+            if let notice = result.notices.first { flash(notice.description) }
+            return result
+        } catch let error as CommandError {
+            errorMessage = error.description
+            return nil
+        } catch {
+            errorMessage = "\(error)"
+            return nil
+        }
+    }
+
+    /// 第二趟（量高后的 `setFrames`）追加进同一个 ChangeSet；这一轮已被撤销就返回 false。
+    @discardableResult
+    func continueTurn(_ changeSet: UUID, canvas: CanvasID,
+                      origin: Origin = .human, intent: String? = nil,
+                      _ build: (TurnBuilder) throws -> Void) -> Bool {
+        do {
+            let result = try store.continueTurn(changeSet, canvasID: canvas,
+                                                origin: origin, intent: intent, build)
+            if result != nil { revision += 1 }
+            return result != nil
+        } catch let error as CommandError {
+            errorMessage = error.description
+            return false
+        } catch {
+            errorMessage = "\(error)"
+            return false
+        }
+    }
+
     func flash(_ text: String) {
         guard !text.isEmpty else { return }
         noticeMessage = text
@@ -370,6 +413,11 @@ final class WorkspaceModel: ObservableObject {
     /// 内容量出来的高度落成一次 setFrames。**只有变化 > 2pt 才写**：
     /// 亚像素抖动每次都发命令，画布会被无意义的事件塞满，撤销栈也会被冲掉。
     func fitHeight(_ id: BlockID, _ height: CGFloat) {
+        // 生成后的两趟量高：先只收集，收齐了由 AgentSession 一次 setFrames（§3.4）
+        if let sink = measureSink {
+            sink(id, height)
+            return
+        }
         guard let block = block(id), block.kind != .group else { return }
         guard editingBlock != id else { return }
         guard let canvas else { return }
