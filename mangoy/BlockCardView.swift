@@ -12,6 +12,9 @@ struct BlockCardView: View {
     @GestureState private var dragOffset: CGSize = .zero
     @State private var resizePreview: Frame?
     @State private var draft: String?
+    /// 编辑器焦点：SwiftUI 的 `TextEditor` 不会自动成为第一响应者，必须显式聚焦，
+    /// 否则双击后只有个蓝框、打字一个字符都进不去（boss 报的"双击后不能编辑"）。
+    @FocusState private var editingFocused: Bool
     @State private var hovering = false
     /// 量出来的内容高度（画布 pt，未乘 zoom）。**视图态**，不是数据。
     @State private var contentHeight: CGFloat = 0
@@ -33,6 +36,8 @@ struct BlockCardView: View {
                     alignment: .topLeading
                 )
                 .clipped()
+                // 裁剪只裁绘制、不裁命中区（§7.2 同类坑）：内容超出行高时溢出部分会吃掉画布的点击
+                .contentShape(Rectangle())
             // 折叠条**占位**而不是浮在文字上：浮层会把被切掉的那半行露在条底下
             if isFolded {
                 foldBar.frame(height: barHeight)
@@ -48,10 +53,6 @@ struct BlockCardView: View {
                 }
             }
             .overlay(alignment: .trailing) { connectHandle }
-            .position(
-                x: (displayFrame.x + displayFrame.width / 2) * zoom,
-                y: (displayFrame.y + shownHeight / 2) * zoom
-            )
             .offset(x: dragOffset.width, y: dragOffset.height)
             .gesture(moveGesture)
             .onTapGesture(count: 2) {
@@ -69,6 +70,12 @@ struct BlockCardView: View {
                 if current != block.id { commitDraft() }
             }
             .onExitCommand { model.editingBlock = nil }
+            // 新建块是"出生即编辑"（addBlock 同时置 editingBlock），`onChange(of: isEditing)` 不会触发，
+            // 不在这里补一次聚焦就只有个蓝框：Esc 不生效、⌘Z 又被 editingBlock 挡住，看着像卡死。
+            .onAppear {
+                guard isEditing else { return }
+                DispatchQueue.main.async { editingFocused = true }
+            }
             .onHover { hovering = $0 }
             .onPreferenceChange(BlockContentHeightKey.self) { height in
                 guard !isGroup else { return }
@@ -78,8 +85,19 @@ struct BlockCardView: View {
                 scheduleFit()
             }
             .onChange(of: isEditing) { _, editing in
-                if !editing { scheduleFit() }
+                if !editing {
+                    scheduleFit()
+                } else {
+                    // 等这一帧把 TextEditor 挂上再聚焦（同一 runloop 里它还不在视图树里，设了也白设）
+                    DispatchQueue.main.async { editingFocused = true }
+                }
             }
+            // ⚠️ `.position` 必须留在**最后**：它返回的视图会撑满父容器，手势挂在它后面时
+            // 命中区就是整张画布 —— 点空白等于点这个块，画布自己的"双击加块"永远收不到事件。
+            .position(
+                x: (displayFrame.x + displayFrame.width / 2) * zoom,
+                y: (displayFrame.y + shownHeight / 2) * zoom
+            )
     }
 
     // MARK: - 块菜单
@@ -195,6 +213,7 @@ struct BlockCardView: View {
                 .opacity(0)
                 .overlay(
                     TextEditor(text: textBinding)
+                        .focused($editingFocused)
                         .font(.system(size: fontSize, design: mono ? .monospaced : .default))
                         .scrollContentBackground(.hidden)
                         .background(Color.clear)

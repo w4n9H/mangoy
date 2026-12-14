@@ -78,6 +78,9 @@ struct CanvasPane: View {
                 }
             }
             .clipped()
+            // `.clipped()` 只裁绘制、不裁命中测试：画布板是 2400×1600 的 Color.clear，
+            // 不在这里把命中区收回视口，它会铺满整个窗口把左栏的点击全吃掉。
+            .contentShape(Rectangle())
             .onAppear {
                 model.viewport = proxy.size
                 paneFrame = proxy.frame(in: .global)
@@ -118,8 +121,9 @@ struct CanvasPane: View {
             Color.clear
                 .contentShape(Rectangle())
                 .gesture(backgroundGesture)
-                .onTapGesture(count: 2) {
-                    model.addBlock(at: CGPoint(x: canvas.size.width / 2, y: canvas.size.height / 2))
+                // 加块落在**点击处**，不是画布中心：中心已有块时三角重叠、看起来像没反应
+                .onTapGesture(count: 2, coordinateSpace: .named("board")) { location in
+                    model.addBlock(at: CGPoint(x: location.x / model.zoom, y: location.y / model.zoom))
                 }
                 .onTapGesture {
                     model.clearSelection()

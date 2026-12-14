@@ -48,18 +48,23 @@ struct MangoYApp: App {
                 .disabled(model.canvas == nil)
             }
             // 系统「全选」占着 ⌘A 且优先，只能整组替换掉 pasteboard 才能拿到这个键。
-            // 代价：菜单栏不再有剪切/复制/粘贴项；块内编辑时这三个键仍由 NSTextView 自己处理。
+            // 代价：菜单栏不再有剪切/复制/粘贴项 —— 块内编辑时靠 `routeEdit` 显式转发给 NSTextView。
             CommandGroup(replacing: .pasteboard) {
-                Button("全选块") { model.selectAll() }
+                Button("全选块") { model.routeEdit(#selector(NSText.selectAll(_:))) { model.selectAll() } }
                     .keyboardShortcut("a", modifiers: .command)
                     .disabled(model.canvas == nil)
                 Button("在画布内查找") { model.openFind() }
                     .keyboardShortcut("f", modifiers: .command)
                     .disabled(model.canvas == nil)
-                // 编辑中让位给 NSTextView 自己的 ⌘C（菜单项 disabled 时按键会落回响应链）
-                Button("拷贝正文") { model.copySelectionText() }
+                Button("拷贝正文") { model.routeEdit(#selector(NSText.copy(_:))) { model.copySelectionText() } }
                     .keyboardShortcut("c", modifiers: .command)
-                    .disabled(model.selection.isEmpty || model.editingBlock != nil)
+                    .disabled(model.canvas == nil || (model.selection.isEmpty && model.editingBlock == nil))
+                Button("剪切") { model.routeEdit(#selector(NSText.cut(_:))) {} }
+                    .keyboardShortcut("x", modifiers: .command)
+                    .disabled(model.editingBlock == nil)
+                Button("粘贴") { model.routeEdit(#selector(NSText.paste(_:))) {} }
+                    .keyboardShortcut("v", modifiers: .command)
+                    .disabled(model.editingBlock == nil)
             }
             CommandMenu("画布") {
                 Button("适应内容") { model.fit() }
@@ -81,7 +86,8 @@ struct MangoYApp: App {
                 Divider()
                 Button("删除选中块") { model.deleteSelection() }
                     .keyboardShortcut(.delete, modifiers: [])
-                    .disabled(model.selection.isEmpty)
+                    // 编辑时让位给 NSTextView 的退格（否则打字按删除键 = 删块）
+                    .disabled(model.selection.isEmpty || model.editingBlock != nil)
             }
         }
     }

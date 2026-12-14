@@ -418,6 +418,18 @@ final class WorkspaceModel: ObservableObject {
     }
 
     /// ⌘C 复制正文（纯文本）。按画布顺序拼接，多选时块之间空一行。
+    /// 块内编辑时把标准编辑命令让回第一响应者（NSTextView），否则跑画布自己的动作。
+    /// 菜单快捷键**先于**第一响应者匹配，禁用的菜单项也不会把键落回去 —— 只能在这里显式转发，
+    /// 不然编辑时 ⌘A/⌘C/⌘V 全是死的（实测：⌘A 不选中、⌘C 不写剪贴板）。
+    func routeEdit(_ selector: Selector, fallback: @escaping () -> Void) {
+        if editingBlock != nil, let responder = NSApp.keyWindow?.firstResponder as? NSTextView,
+           responder.responds(to: selector) {
+            NSApp.sendAction(selector, to: responder, from: nil)
+        } else {
+            fallback()
+        }
+    }
+
     func copySelectionText() {
         let ordered = blocks.filter { selection.contains($0.id) }
         let text = ordered.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
