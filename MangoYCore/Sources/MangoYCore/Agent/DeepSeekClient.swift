@@ -60,7 +60,7 @@ public struct DeepSeekClient {
     }
 }
 
-public enum DeepSeekError: Error, Equatable {
+public enum DeepSeekError: Error, Equatable, LocalizedError {
     case unauthorized
     case insufficientBalance
     case rateLimited
@@ -116,4 +116,7 @@ public enum DeepSeekError: Error, Equatable {
             return "这个链接读不出正文（\(code)）。换一个链接，或者直接说想要什么。"
         }
     }
+
+    /// 界面（`AgentSession`）只认 `errorDescription`；缺了这层，右栏会打出 `fetchUnavailable(404)`
+    public var errorDescription: String? { message }
 }

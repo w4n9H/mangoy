@@ -178,6 +178,7 @@ MangoX 这套已经在真机上跑过，`mangox/Agent/PiRpcTransport.swift`：
 
 - **列数**：`n ≤ 4 → 1 列；5–8 → 2 列；9–12 → 3 列`。列宽固定 **340**，列距 **40**，行距 **36**（P1 实测：340 宽在 70–100% 缩放下可读；行距 36 在实测高度下不再贴脸）。
 - **顺序**：`lead` 永远第一块、**跨列**（宽 = 列数×340 + 列距）；`claim`/`citation` 靠后，`citation` 固定 `shape: code, tint: graphite, fontScale: small`。
+  **"第一块"按排版序算，不看模型给的 `role`** —— 模型经常漏给 `lead`，按 role 判会让右列顶上留一整块空洞（P2.5 真机撞见，已改成与配色同一口径）。
 - **分行**：按顺序填列，每列块数均衡（差 ≤ 1）；`role: detail` 的块与它前面的 `point` 同列优先。
 - **高度**：初始 `44 + 17.4 × 估算行数`；量高后重算（§3.4）。
 - **边界**：所有 frame 夹到 `[0, canvas.size]`，画布默认 2400×1600，超出就缩列宽（340 → 300 → 260），不缩字号。
@@ -342,7 +343,7 @@ flash · 思考高 · 输入判定「主题」
 | **P2.2** ✅ | 已实现（2026-12-14）：`SearchClient` / `FetchClient` + `UrlGuard` + `RetryPolicy` / `TextBudget`；`DeepSeekError` 加 `.fetchUnavailable(403/404)` 一档 | 35 条新单测（假传输，零联网）；修掉两个真 bug：不可重试码被宽 `catch` 捞回又重试满 5 次、放弃前多睡一次 4s | 门禁绿：step1 117 用例（116 pass + 1 跳过）· step2 0 warning。**真 key 端到端留到 P2.5 手测**（本步只验参数与分流） |
 | **P2.3** ✅ | 已实现（2026-12-14）：`CanvasDraft` / `DraftRole` / `DraftIssue` / `CanvasDraftValidator` / `DraftAssembler`（一次修复）/ `DraftFallback` | 28 条新单测；**坑**：`any is Bool` 会把 `NSNumber` 的 0/1 认成布尔，关系 from=0/to=1 全被丢（改用 `CFBooleanGetTypeID` 区分） | 门禁绿：step1 145 用例（144 pass + 1 跳过）· step2 0 warning。合法/缺键/越界/自环/重复边/13 段各一条；修复请求只发一次（spy 计次） |
 | **P2.4** ✅ | 已实现（2026-12-14）：`CanvasLayoutPacker`（确定性排版 + 两趟量高）+ `DraftComposer`（lead 用 violet、citation 固定 code/graphite/small）+ `store.applyTurn` / `continueTurn`（一轮一条 ChangeSet；第二趟 `setFrames` **追加进同一条**，不新增撤销步） | `MANGOY_FAKE_DRAFT=1` 铺出一张 6 块 2 列画布（缩放 97%，lead 跨列、citation 深底垫底、关系 4 条） | 16 条新单测（确定性/无重叠/界内/列宽 340→300→260/一次撤销全撤/失败零残留）；临时库实测 21 条事件**同一个 cs** |
-| **P2.5** | `AgentInputBar` + 输入识别 + `AgentSession` 流水线编排 + 右栏步骤条 + 取消 + 计费读数 | 同一条输入条跑三种输入各一次 | 手测清单 §9 全过；`kill -9` 无残留 |
+| **P2.5** ✅ | 已实现（2026-12-14）：`AgentInputBar`（📎/输入框/标签/chip/↑，非空画布只剩「新建」胶囊）+ `InputClassifier`（网页/文档/长文/主题）+ `AgentSession` 六步编排 + `ChatClient` / `DeepSeekPricing` + 右栏步骤条与计费读数 + 取消 | 三类输入各一次：URL 8 块 4 关系（¥0.030）、`.md` 9 块 7 关系（¥0.008）、主题 9 块 8 关系（30.1s / ¥0.057）；取消留「已取消 · 本次调用了 3 次检索、2 次读取、1 次模型调用」且画布空 | 30 条新单测（chat/计费/识别/选页/提示词/取消读数）。**三个真 bug**：①`DeepSeekError` 未接 `LocalizedError`，右栏打出 `fetchUnavailable(404)`；②取消被检索/读取的 `catch` 吞掉，循环继续把该格标成 ✓；③`lead` 跨列按 role 判，模型漏给时右列顶上留空洞。`kill -9` @3.5s：五张表 0 行、无 `canvases/` 目录，重开库正常 |
 | **P2.6** | 失败路径收口（六种）+ 空态/错误文案 + 文档回填 | 断网、错 key、无余额都能说人话 | 六种失败各手测一次，画布零残留 |
 
 **每步一个 commit**；P2 全部做完再停下等拍板（P0 D8：不自动提交）。

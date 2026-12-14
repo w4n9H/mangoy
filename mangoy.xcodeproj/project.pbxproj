@@ -20,6 +20,8 @@
 		A10000000000000000000051 /* DeepSeekSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000050 /* DeepSeekSettingsView.swift */; };
 		A10000000000000000000053 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000052 /* SettingsView.swift */; };
 		A10000000000000000000055 /* AgentInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000054 /* AgentInstaller.swift */; };
+		A10000000000000000000057 /* AgentSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000056 /* AgentSession.swift */; };
+		A10000000000000000000059 /* AgentInputBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000058 /* AgentInputBar.swift */; };
 		A10000000000000000000022 /* MangoYCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000021 /* MangoYCore */; };
 /* End PBXBuildFile section */
 
@@ -37,6 +39,8 @@
 		A10000000000000000000050 /* DeepSeekSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepSeekSettingsView.swift; sourceTree = "<group>"; };
 		A10000000000000000000052 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A10000000000000000000054 /* AgentInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentInstaller.swift; sourceTree = "<group>"; };
+		A10000000000000000000056 /* AgentSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSession.swift; sourceTree = "<group>"; };
+		A10000000000000000000058 /* AgentInputBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentInputBar.swift; sourceTree = "<group>"; };
 		A10000000000000000000008 /* mangoy.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = mangoy.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -84,6 +88,8 @@
 				A10000000000000000000050 /* DeepSeekSettingsView.swift */,
 				A10000000000000000000052 /* SettingsView.swift */,
 				A10000000000000000000054 /* AgentInstaller.swift */,
+				A10000000000000000000056 /* AgentSession.swift */,
+				A10000000000000000000058 /* AgentInputBar.swift */,
 			);
 			path = mangoy;
 			sourceTree = "<group>";
@@ -177,6 +183,8 @@
 				A10000000000000000000051 /* DeepSeekSettingsView.swift in Sources */,
 				A10000000000000000000053 /* SettingsView.swift in Sources */,
 				A10000000000000000000055 /* AgentInstaller.swift in Sources */,
+				A10000000000000000000057 /* AgentSession.swift in Sources */,
+				A10000000000000000000059 /* AgentInputBar.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -3,6 +3,8 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var model: WorkspaceModel
+    /// Agent 会话挂在根上：输入条（画布底部）与右栏步骤条看的是同一份状态
+    @StateObject private var session = AgentSession(secrets: AgentSession.secretsForLaunch())
 
     var body: some View {
         HStack(spacing: 0) {
@@ -20,6 +22,7 @@ struct RootView: View {
             }
         }
         .frame(minWidth: 1100, minHeight: 720)
+        .environmentObject(session)
         #if DEBUG
         // 走查用：系统外观不能靠 osascript 切（没有自动化授权），用环境变量强制一次
         .preferredColorScheme(
@@ -36,9 +39,22 @@ struct RootView: View {
         }
         .task {
             // P2.4 走查口子：`MANGOY_FAKE_DRAFT=1` 时用手写 draft 铺一张画布（不联网）
-            guard FakeDraft.isEnabled else { return }
-            try? await Task.sleep(for: .milliseconds(300))
-            FakeDraft.installIfNeeded(model)
+            if FakeDraft.isEnabled {
+                try? await Task.sleep(for: .milliseconds(300))
+                FakeDraft.installIfNeeded(model)
+                return
+            }
+            // P2.5 走查口子：`MANGOY_AGENT_INPUT="…"` 时等同于把它粘进输入条并回车。
+            // 本机合成长按键盘事件进不了字段（P2.1 实测），手工验收只能走这条。
+            if let raw = ProcessInfo.processInfo.environment["MANGOY_AGENT_INPUT"], !raw.isEmpty {
+                try? await Task.sleep(for: .milliseconds(400))
+                session.run(raw, model: model)
+                // 走查口子：`MANGOY_AGENT_CANCEL_AFTER_MS=1500` 模拟"生成中点停止"
+                if let ms = ProcessInfo.processInfo.environment["MANGOY_AGENT_CANCEL_AFTER_MS"].flatMap(Int.init) {
+                    try? await Task.sleep(for: .milliseconds(ms))
+                    session.cancel()
+                }
+            }
         }
         .overlay(alignment: .bottom) {
             Text(model.noticeMessage ?? " ")

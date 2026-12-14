@@ -43,7 +43,7 @@ public enum UrlGuard {
     }
 }
 
-public enum UrlGuardError: Error, Equatable {
+public enum UrlGuardError: Error, Equatable, LocalizedError {
     case empty
     case tooLong(Int)
     case notAbsolute
@@ -71,4 +71,7 @@ public enum UrlGuardError: Error, Equatable {
             return "内网地址不外发（\(host)）。网址本身会发给 api.deepseek.com，等于把内网拓扑送出去。"
         }
     }
+
+    /// 界面只认 `errorDescription`，`.message` 不参与渲染
+    public var errorDescription: String? { message }
 }

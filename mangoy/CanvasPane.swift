@@ -63,6 +63,12 @@ struct CanvasPane: View {
                 }
                 .padding(12)
 
+                // P2 §6.1：唯一入口，悬浮在画布底部居中；overlay 不改视口
+                VStack {
+                    Spacer()
+                    AgentInputBar()
+                }
+
                 if let canvas = model.canvas {
                     VStack {
                         HStack(alignment: .top) {
@@ -447,31 +453,19 @@ struct CanvasPane: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 14) {
+        // P2 §6.1：P1 的三张空态卡被一条输入条取代，这里只留一句指路
+        VStack(spacing: 10) {
             Text("从一种输入开始")
                 .font(.system(size: 15, weight: .medium))
-            HStack(spacing: 10) {
-                entry("网页 URL", "link")
-                entry("Markdown", "doc.text")
-                entry("研究主题", "questionmark.bubble")
-            }
-            Text("三种入口都在 P2 开放 · 现在可以先建一张空画布，手动加块")
-                .font(.system(size: 11))
+            Text("粘一个链接、选一份 Markdown，或直接说个主题")
+                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
-            Button("新建画布") { model.newCanvas() }
+            Text("↩ 提交 · 生成过程在右栏，落块后一次 ⌘Z 可整轮撤销")
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
         }
-        .padding(28)
+        .padding(24)
+        .allowsHitTesting(false)
     }
 
-    private func entry(_ title: String, _ icon: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon).font(.system(size: 12))
-            Text(title).font(.system(size: 12))
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary))
-        .foregroundStyle(.tertiary)
-        .help("P2 开放")
-    }
 }

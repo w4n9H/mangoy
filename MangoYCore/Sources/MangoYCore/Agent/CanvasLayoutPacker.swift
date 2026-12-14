@@ -105,8 +105,10 @@ public enum CanvasLayoutPacker {
         var rest = order
         var top = margin
 
-        // lead 跨列（1 列时宽就是列宽，等价于"第一块"）
-        if let first = rest.first, sections[first].role == .lead {
+        // lead 跨列：口径与配色（`DraftComposer.style(isLead:)`）一致 —— 只看**排版序第一块**，
+        // 不看模型给的 role。模型漏给 `lead` 时按 role 判会让右列顶上留一整块空洞（P2.5 真机）。
+        // 1 列时 spanWidth 就等于列宽，退化成"第一块"。
+        if let first = rest.first {
             let h = height(first, spanWidth)
             frames[first] = Frame(x: margin, y: margin, width: spanWidth, height: h)
             top = margin + h + rowGap

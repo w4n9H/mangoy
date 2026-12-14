@@ -177,6 +177,26 @@ final class UrlGuardTests: XCTestCase {
             XCTAssertFalse(error.message.contains("UrlGuardError"), "文案不该出现类型名")
         }
     }
+
+    /// 右栏把错误交给 `LocalizedError.errorDescription`，不认 `.message`。
+    /// 不桥接的话界面上写的是 `fetchUnavailable(404)`（2026-12-14 真机撞见）。
+    func testErrorsBridgeToLocalizedError() {
+        let urlErrors: [UrlGuardError] = [.empty, .noHost, .internalHost("10.0.0.1")]
+        for error in urlErrors {
+            let description = (error as? LocalizedError)?.errorDescription
+            XCTAssertEqual(description, error.message, "\(error) 没桥到 errorDescription")
+        }
+
+        let apiErrors: [DeepSeekError] = [
+            .unauthorized, .insufficientBalance, .rateLimited, .blocked,
+            .badRequest, .server(500), .network("超时"), .fetchUnavailable(404),
+        ]
+        for error in apiErrors {
+            let description = (error as? LocalizedError)?.errorDescription
+            XCTAssertEqual(description, error.message, "\(error) 没桥到 errorDescription")
+            XCTAssertFalse(description?.contains("DeepSeekError") ?? true, "文案不该出现类型名")
+        }
+    }
 }
 
 // MARK: - 截断

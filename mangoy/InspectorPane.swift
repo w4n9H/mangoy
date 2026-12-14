@@ -7,6 +7,7 @@ import MangoYCore
 /// 2. **Agent 区默认折叠成一行**，点开才展开——现在里面没东西，长期占版面就是把画布挤小。
 struct InspectorPane: View {
     @EnvironmentObject private var model: WorkspaceModel
+    @EnvironmentObject private var session: AgentSession
     @Environment(\.colorScheme) private var colorScheme
     @State private var agentExpanded = false
 
@@ -247,7 +248,7 @@ struct InspectorPane: View {
         }
     }
 
-    // MARK: - Agent 位（默认只有一行）
+    // MARK: - Agent 位（P2 §6.2：步骤条 + 计数 + 取消 + 成本）
 
     private var agentSection: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -259,11 +260,9 @@ struct InspectorPane: View {
                         .font(.system(size: 11))
                     Text("Agent")
                         .font(.system(size: 12, weight: .medium))
-                    Text("P2")
-                        .font(.system(size: 9))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                    if session.isRunning {
+                        ProgressView().controlSize(.mini)
+                    }
                     Spacer(minLength: 0)
                     Image(systemName: agentExpanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 9))
@@ -274,10 +273,99 @@ struct InspectorPane: View {
             .foregroundStyle(.secondary)
 
             if agentExpanded {
-                Text("生成过程、工具步骤、来源与撤销会出现在这里。P2 接入后成为这张画布的持续会话。")
-                    .font(.system(size: 11))
+                Text(headerLine)
+                    .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(session.steps) { step in
+                    stepRow(step)
+                }
+                Divider()
+                totals
+                if let failure = session.failure, !session.isRunning {
+                    // 取消不是故障：同样的位置、同样的字，但不该染成告警色
+                    Text(failure)
+                        .font(.system(size: 11))
+                        .foregroundStyle(session.phase == .cancelled ? AnyShapeStyle(.secondary)
+                                                                     : AnyShapeStyle(.orange))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if session.isRunning {
+                    Button("停止生成") { session.cancel() }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11))
+                }
+            }
+        }
+        .onChange(of: session.phase) { _, phase in
+            // 一开始跑就展开：进度只在这一栏动，画布在落块前保持原样
+            if phase == .running || phase == .failed { agentExpanded = true }
+        }
+    }
+
+    private var headerLine: String {
+        let model = session.model == .flash ? "flash" : "pro"
+        return "\(model) · 思考\(session.thinking.displayName)" + (session.inputLabel.isEmpty ? "" : " · 输入判定「\(session.inputLabel)」")
+    }
+
+    private func stepRow(_ step: AgentSession.Step) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            symbol(for: step.state)
+                .font(.system(size: 10))
+                .frame(width: 12)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text("\(stepNumber(step.id)) \(step.title)")
+                        .font(.system(size: 11))
+                    Spacer(minLength: 0)
+                    if let seconds = step.seconds {
+                        Text(String(format: "%.1fs", seconds))
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                if !step.detail.isEmpty {
+                    Text(step.detail)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                if case .failed(let why) = step.state {
+                    Text(why)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.orange)
+                        .lineLimit(3)
+                }
+            }
+        }
+    }
+
+    private func stepNumber(_ index: Int) -> String {
+        ["⓪", "①", "②", "③", "④", "⑤"][safe: index] ?? "·"
+    }
+
+    private func symbol(for state: AgentSession.Step.State) -> some View {
+        switch state {
+        case .pending: return Image(systemName: "circle.dotted").foregroundStyle(.tertiary)
+        case .running: return Image(systemName: "circle.hexagongrid.fill").foregroundStyle(.tint)
+        case .done: return Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .skipped: return Image(systemName: "minus.circle").foregroundStyle(.tertiary)
+        case .failed: return Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+        }
+    }
+
+    private var totals: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("合计 \(String(format: "%.1f", session.elapsed))s · in \(session.usage.promptTokens) / out \(session.usage.completionTokens)")
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(.secondary)
+            Text("≈ ¥\(String(format: "%.3f", session.costYuan))" + (session.usage.cachedPromptTokens > 0 ? " · 缓存命中 \(session.usage.cachedPromptTokens)" : ""))
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(.tertiary)
+            if let reasoning = session.reasoning, !reasoning.isEmpty {
+                Text(reasoning)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(3)
             }
         }
     }
@@ -307,5 +395,12 @@ struct InspectorPane: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
+    }
+}
+
+
+private extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
     }
 }

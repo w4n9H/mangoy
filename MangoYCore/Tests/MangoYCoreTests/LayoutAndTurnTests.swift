@@ -53,6 +53,21 @@ final class CanvasLayoutPackerTests: XCTestCase {
         }
     }
 
+    /// 模型经常漏给 `lead`（P2.5 真机：7 块全是 point/claim，右列顶上留了个大洞）。
+    /// "第一块跨列"的口径必须与配色一致 —— 都按**排版序第一块**，不看模型给的 role。
+    func testFirstBlockSpansEvenWhenModelForgetsLeadRole() throws {
+        var sections = (0..<6).map { section("第 \($0 + 1) 块正文。") }
+        sections[0] = section("# 总起\n一句话结论。", role: .point)  // 不是 .lead
+        let result = CanvasLayoutPacker.pack(sections: sections, canvas: canvas)
+        let first = try XCTUnwrap(result.order.first)
+        XCTAssertEqual(result.frames[first].width, 340 * 2 + 40, "第一块必须跨列，否则右列顶上留空洞")
+        // 没有块再从顶边起：每一列的起点都在第一块下面
+        let below = result.frames[first].maxY
+        for (index, frame) in result.frames.enumerated() where index != first {
+            XCTAssertGreaterThanOrEqual(frame.y, below, "块 \(index) 的 y 在第一块之内")
+        }
+    }
+
     func testColumnsAreBalancedWithinOne() {
         let result = CanvasLayoutPacker.pack(sections: draft(8).sections, canvas: canvas)
         let rest = result.frames.enumerated().filter { $0.offset != result.order.first }
@@ -170,7 +185,7 @@ final class TurnTests: XCTestCase {
         let plan = DraftComposer.plan(draft(6), sources: [])
         let session = UUID()
         let result = try store.applyTurn(origin: .agent(session: session), intent: "整理测试画布") { turn in
-            let canvas = try turn.createCanvas(title: plan.title, size: plan.size)
+            _ = try turn.createCanvas(title: plan.title, size: plan.size)
             var ids: [BlockID] = []
             for block in plan.blocks {
                 let id = try turn.addBlock(kind: block.kind,
@@ -215,7 +230,7 @@ final class TurnTests: XCTestCase {
         let store = makeStore()
         let plan = DraftComposer.plan(draft(6), sources: [])
         let result = try store.applyTurn(origin: .agent(session: UUID())) { turn in
-            let canvas = try turn.createCanvas(title: plan.title, size: plan.size)
+            _ = try turn.createCanvas(title: plan.title, size: plan.size)
             for (index, block) in plan.blocks.enumerated() {
                 _ = try turn.addBlock(kind: block.kind, frame: plan.layout.frames[index],
                                       title: block.title, text: block.text)
@@ -245,7 +260,7 @@ final class TurnTests: XCTestCase {
     func testSecondPassAfterUndoIsIgnored() throws {
         let store = makeStore()
         let result = try store.applyTurn(origin: .agent(session: UUID())) { turn in
-            let canvas = try turn.createCanvas(title: "会被撤掉的画布", size: Size(CanvasDefaults.size))
+            _ = try turn.createCanvas(title: "会被撤掉的画布", size: Size(CanvasDefaults.size))
             _ = try turn.addBlock(kind: .text, frame: Frame(x: 80, y: 80, width: 340, height: 120),
                                   text: "内容")
         }
