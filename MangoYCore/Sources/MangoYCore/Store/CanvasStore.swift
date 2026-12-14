@@ -181,6 +181,43 @@ public final class CanvasStore {
             guard state.canvases[id] != nil else { throw CommandError.canvasNotFound(id) }
             return Plan(canvasID: id, ops: [.canvasDelete(id)], newID: nil)
 
+        case .duplicateCanvas(let sourceID):
+            guard let source = state.canvases[sourceID] else { throw CommandError.canvasNotFound(sourceID) }
+            let copy = Canvas(title: source.title + " 副本", size: source.size, createdAt: now, updatedAt: now)
+            var ops: [EventOp] = [.canvasCreate(copy)]
+
+            // 旧 ID → 新 ID 的映射：分组 groupID 与关系两端都靠它重指向
+            var blockMap: [BlockID: BlockID] = [:]
+            let sourceBlocks = state.blocks(in: sourceID)
+            for block in sourceBlocks {
+                blockMap[block.id] = BlockID()
+            }
+            for block in sourceBlocks {
+                var cloned = block
+                cloned.id = blockMap[block.id]!
+                cloned.canvasID = copy.id
+                if let groupID = block.groupID {
+                    cloned.groupID = blockMap[groupID]
+                }
+                let source = block.sourceID.flatMap { state.sources[$0] }
+                ops.append(.blockAdd(cloned, source))
+            }
+            for relation in state.relations(in: sourceID) {
+                guard let from = blockMap[relation.from], let to = blockMap[relation.to] else { continue }
+                let cloned = Relation(
+                    canvasID: copy.id,
+                    from: from,
+                    to: to,
+                    label: relation.label,
+                    bidirectional: relation.bidirectional
+                )
+                ops.append(.relationAdd(cloned))
+            }
+            if let tagIDs = state.tagsByCanvas[sourceID], !tagIDs.isEmpty {
+                ops.append(.tagsSet(copy.id, Array(tagIDs)))
+            }
+            return Plan(canvasID: copy.id, ops: ops, newID: copy.id.raw)
+
         case .addBlock(let canvasID, let kind, let frame, let title, let text, let source):
             guard let canvas = state.canvases[canvasID] else { throw CommandError.canvasNotFound(canvasID) }
             let existing = state.blocks(in: canvasID).count

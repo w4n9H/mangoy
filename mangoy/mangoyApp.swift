@@ -10,9 +10,9 @@ struct MangoYApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(model)
-                .frame(minWidth: 1180, minHeight: 760)
+                .frame(minWidth: 1100, minHeight: 720)
         }
-        .defaultSize(width: 1560, height: 980)
+        .defaultSize(width: 1285, height: 781)
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified)
         .commands {
@@ -29,6 +29,11 @@ struct MangoYApp: App {
                 Button("新建文本块") { model.addBlock(at: centerOfCanvas) }
                     .keyboardShortcut("t", modifiers: [.command, .shift])
                     .disabled(model.canvas == nil)
+                Button("复制画布") {
+                    if let canvas = model.canvas { model.duplicate(canvas.id) }
+                }
+                .keyboardShortcut("d", modifiers: .command)
+                .disabled(model.canvas == nil)
             }
             CommandMenu("画布") {
                 Button("适应内容") { model.fit() }
@@ -80,8 +85,8 @@ enum DebugSeed {
         let samples: [(BlockKind, Frame, String, String)] = [
             (.text, Frame(x: 160, y: 160, width: 460, height: 200), "问题", "信息很多，结构很少。链接、摘录和聊天记录彼此分散，难以形成完整理解。"),
             (.webSummary, Frame(x: 680, y: 160, width: 460, height: 200), "来源 · 网页", "网页与文档是起点：保留标题、正文和来源，不把原文与结论混在一起。"),
-            (.text, Frame(x: 160, y: 420, width: 460, height: 200), "核心观点", "先形成结构，再决定保存什么。Agent 给初稿，人通过移动、连接与改写形成判断。"),
-            (.docSummary, Frame(x: 680, y: 420, width: 460, height: 200), "原则", "每个结论都能回到来源；没有依据时明确说明，不补写看似合理的答案。"),
+            (.text, Frame(x: 160, y: 480, width: 460, height: 200), "核心观点", "先形成结构，再决定保存什么。Agent 给初稿，人通过移动、连接与改写形成判断。"),
+            (.docSummary, Frame(x: 680, y: 480, width: 460, height: 200), "原则", "每个结论都能回到来源；没有依据时明确说明，不补写看似合理的答案。"),
         ]
         for (kind, frame, title, text) in samples {
             _ = try? store.apply(.addBlock(canvas: canvas, kind: kind, frame: frame, title: title, text: text, source: nil))
@@ -89,7 +94,7 @@ enum DebugSeed {
         let blocks = store.blocks(in: canvas)
         if blocks.count >= 4 {
             _ = try? store.apply(.addRelation(from: blocks[0].id, to: blocks[2].id, label: .supports, bidirectional: false))
-            _ = try? store.apply(.addRelation(from: blocks[1].id, to: blocks[3].id, label: .cites, bidirectional: false))
+            _ = try? store.apply(.addRelation(from: blocks[1].id, to: blocks[3].id, label: .cites, bidirectional: true))
             _ = try? store.apply(.setCanvasTags(canvas, ["知识管理", "方法论"]))
         }
         return store

@@ -14,6 +14,7 @@
 		A10000000000000000000043 /* CanvasPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000033 /* CanvasPane.swift */; };
 		A10000000000000000000044 /* BlockCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000034 /* BlockCardView.swift */; };
 		A10000000000000000000045 /* InspectorPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000035 /* InspectorPane.swift */; };
+		A10000000000000000000046 /* RelationLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000036 /* RelationLayer.swift */; };
 		A10000000000000000000022 /* MangoYCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000021 /* MangoYCore */; };
 /* End PBXBuildFile section */
 
@@ -25,6 +26,7 @@
 		A10000000000000000000033 /* CanvasPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasPane.swift; sourceTree = "<group>"; };
 		A10000000000000000000034 /* BlockCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlockCardView.swift; sourceTree = "<group>"; };
 		A10000000000000000000035 /* InspectorPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorPane.swift; sourceTree = "<group>"; };
+		A10000000000000000000036 /* RelationLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelationLayer.swift; sourceTree = "<group>"; };
 		A10000000000000000000008 /* mangoy.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = mangoy.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -66,6 +68,7 @@
 				A10000000000000000000033 /* CanvasPane.swift */,
 				A10000000000000000000034 /* BlockCardView.swift */,
 				A10000000000000000000035 /* InspectorPane.swift */,
+				A10000000000000000000036 /* RelationLayer.swift */,
 			);
 			path = mangoy;
 			sourceTree = "<group>";
@@ -153,6 +156,7 @@
 				A10000000000000000000043 /* CanvasPane.swift in Sources */,
 				A10000000000000000000044 /* BlockCardView.swift in Sources */,
 				A10000000000000000000045 /* InspectorPane.swift in Sources */,
+				A10000000000000000000046 /* RelationLayer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

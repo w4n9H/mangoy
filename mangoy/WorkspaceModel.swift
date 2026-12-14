@@ -21,6 +21,11 @@ final class WorkspaceModel: ObservableObject {
     @Published var errorMessage: String?
     /// 右栏（检查器 / Agent 位）可整个向右收起——画布是重点，侧栏该让路
     @Published var inspectorVisible = true
+    @Published var selectedRelation: RelationID?
+    /// 正在从块的连接点拉线（point 是画布坐标系，不是屏幕坐标）
+    @Published var linkDrag: LinkDrag?
+    /// 拉到一个块上了，等着选语义标签
+    @Published var pendingLink: PendingLink?
     /// 拖动时撞到画布边界 → 画布描边变高亮（P1 §7.2 的"轻提示"）
     @Published var atBoundary = false
     /// 由 CanvasPane 上报，供"适应内容"用
@@ -42,15 +47,56 @@ final class WorkspaceModel: ObservableObject {
 
     func zoomIn() { zoom = min(4, zoom * 1.25) }
     func zoomOut() { zoom = max(0.25, zoom / 1.25) }
-    func zoomReset() { zoom = 1; pan = .zero }
+
+    /// 100% 且对准内容——否则 ⌘1 后落在画布左上角的空白区，像内容丢了
+    func zoomReset() {
+        zoom = 1
+        centerContent()
+    }
+
+    /// 所有块的包围盒（画布坐标）；空画布为 nil
+    var contentBounds: CGRect? {
+        let rect = blocks.reduce(CGRect.null) { rect, block in
+            rect.union(CGRect(
+                x: block.frame.x,
+                y: block.frame.y,
+                width: block.frame.width,
+                height: block.frame.height
+            ))
+        }
+        return rect.isNull ? nil : rect
+    }
+
+    /// 按当前 zoom 把内容中心摆到视口中心。
+    /// board 左上角即视口左上角（CanvasPane 用 GeometryReader 钉住），所以只需一次平移。
+    func centerContent() {
+        let center = contentBounds.map { CGPoint(x: $0.midX, y: $0.midY) }
+            ?? CGPoint(x: (canvas?.size.width ?? 0) / 2, y: (canvas?.size.height ?? 0) / 2)
+        pan = CGSize(
+            width: viewport.width / 2 - center.x * zoom,
+            height: viewport.height / 2 - center.y * zoom
+        )
+    }
 
     func fit() { fitToViewport(viewport) }
 
     func fitToViewport(_ viewport: CGSize) {
-        guard let canvas else { return }
-        let scale = min(viewport.width / canvas.size.width, viewport.height / canvas.size.height) * 0.92
-        zoom = max(0.25, min(4, scale))
-        pan = .zero
+        guard let canvas, viewport.width > 0, viewport.height > 0 else { return }
+
+        // 按**内容范围**适应，不是按整张 2400×1600 适应 —— 后者会把四个块塞进 41% 的缩略图。
+        // 内容铺满视口后，白板本身仍大于视口，于是画布天然平铺、四周不露底。
+        guard let content = contentBounds else {
+            let scale = max(0.25, min(1, min(viewport.width / canvas.size.width, viewport.height / canvas.size.height)))
+            zoom = scale
+            centerContent()
+            return
+        }
+
+        let padding: CGFloat = 48
+        let target = content.insetBy(dx: -padding, dy: -padding)
+        let scale = min(viewport.width / target.width, viewport.height / target.height)
+        zoom = max(0.25, min(1, scale)) // 内容本来就不大时不放大超过 100%
+        centerContent()
     }
 
     /// 缩放 < 60% 时块进只读预览（小块里的文本光标定位不可用，见 P0 风险表）
@@ -159,6 +205,11 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func deleteSelection() {
+        // 选中了关系线时，Delete 删的是那条关系（画布上最自然的直觉）
+        if selectedRelation != nil {
+            deleteSelectedRelation()
+            return
+        }
         guard !selection.isEmpty else { return }
         apply(.deleteBlocks(Array(selection)))
         selection = []
@@ -210,4 +261,107 @@ final class WorkspaceModel: ObservableObject {
 
     var canUndo: Bool { selectedCanvas.map { store.canUndo($0) } ?? false }
     var canRedo: Bool { selectedCanvas.map { store.canRedo($0) } ?? false }
+
+    // MARK: - 关系
+
+    func relations() -> [Relation] {
+        selectedCanvas.map { store.relations(in: $0) } ?? []
+    }
+
+    func block(_ id: BlockID) -> Block? { store.block(id) }
+
+    func beginLink(from id: BlockID) {
+        linkDrag = LinkDrag(from: id, point: nil)
+        selectedRelation = nil
+    }
+
+    func updateLink(to point: CGPoint?) {
+        guard var drag = linkDrag else { return }
+        drag.point = point
+        linkDrag = drag
+    }
+
+    /// 松手：命中另一个块才弹标签选择器（没命中就当取消，不报错）。
+    func endLink(at canvasPoint: CGPoint?) {
+        guard let drag = linkDrag else { return }
+        defer { linkDrag = nil }
+        guard let point = canvasPoint else { return }
+        let hit = blocks.first { $0.id != drag.from && $0.frame.cgRect.contains(point) }
+        guard let target = hit else { return }
+        pendingLink = PendingLink(from: drag.from, to: target.id)
+    }
+
+    func cancelLink() {
+        linkDrag = nil
+        pendingLink = nil
+    }
+
+    func confirmLink(label: RelationLabel, bidirectional: Bool) {
+        guard let pending = pendingLink else { return }
+        pendingLink = nil
+        apply(.addRelation(from: pending.from, to: pending.to, label: label, bidirectional: bidirectional))
+    }
+
+    func deleteSelectedRelation() {
+        guard let id = selectedRelation else { return }
+        apply(.deleteRelation(id))
+        selectedRelation = nil
+    }
+
+    // MARK: - 标签
+
+    func setTags(_ names: [String]) {
+        guard let canvas else { return }
+        apply(.setCanvasTags(canvas.id, names))
+    }
+
+    func addTag(_ name: String) {
+        guard let canvas else { return }
+        var names = store.tags(of: canvas.id).map(\.name)
+        guard !names.contains(name) else { return }
+        names.append(name)
+        setTags(names)
+    }
+
+    func removeTag(_ name: String) {
+        guard let canvas else { return }
+        setTags(store.tags(of: canvas.id).map(\.name).filter { $0 != name })
+    }
+
+    // MARK: - 画布库
+
+    func rename(_ id: CanvasID, to title: String) {
+        apply(.renameCanvas(id, title))
+    }
+
+    func duplicate(_ id: CanvasID) {
+        if let newID = apply(.duplicateCanvas(id)) {
+            selectedCanvas = CanvasID(raw: newID)
+            selection = []
+            needsInitialFit = true
+        }
+    }
+
+    func setArchived(_ id: CanvasID, _ archived: Bool) {
+        apply(.archiveCanvas(id, archived))
+        if archived, selectedCanvas == id { selectedCanvas = store.canvases().first?.id }
+    }
+
+    func deletePermanently(_ id: CanvasID) {
+        apply(.deleteCanvas(id))
+        if selectedCanvas == id {
+            selectedCanvas = store.canvases().first?.id
+            selection = []
+        }
+    }
+}
+
+struct LinkDrag {
+    let from: BlockID
+    var point: CGPoint?
+}
+
+struct PendingLink {
+    let from: BlockID
+    let to: BlockID
 }

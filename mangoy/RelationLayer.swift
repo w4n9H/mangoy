@@ -1,0 +1,178 @@
+import SwiftUI
+import MangoYCore
+
+/// 关系层：线画在块**下面**，语义标签做成可点的小胶囊。
+/// 实线 = 用户显式建立；虚线留给 P4 的"共享标签"弱关联（这里不出现）。
+struct RelationLayer: View {
+    @EnvironmentObject private var model: WorkspaceModel
+    let canvasID: CanvasID
+
+    var body: some View {
+        let blocks = model.blocks
+        let relations = model.relations()
+
+        ZStack(alignment: .topLeading) {
+            SwiftUI.Canvas { context, _ in
+                for relation in relations {
+                    guard let from = blocks.first(where: { $0.id == relation.from }),
+                          let to = blocks.first(where: { $0.id == relation.to })
+                    else { continue }
+                    // 端点裁到块边框外侧：线不进块内，箭头才不会被块盖住
+                    let start = borderPoint(of: from, toward: center(of: to))
+                    let end = borderPoint(of: to, toward: center(of: from))
+                    let selected = model.selectedRelation == relation.id
+                    let color = selected ? Color.accentColor : Color.secondary.opacity(0.5)
+                    let width: CGFloat = selected ? 2 : 1
+
+                    var line = Path()
+                    line.move(to: start)
+                    line.addLine(to: end)
+                    context.stroke(line, with: .color(color), lineWidth: width)
+
+                    let angle = atan2(end.y - start.y, end.x - start.x)
+                    arrow(in: &context, tip: end, pointingAt: angle, color: color)
+                    if relation.bidirectional {
+                        arrow(in: &context, tip: start, pointingAt: angle + .pi, color: color)
+                    }
+                }
+
+                // 正在拉的线：虚线预览，松手前不发命令
+                if let drag = model.linkDrag, let point = drag.point,
+                   let source = blocks.first(where: { $0.id == drag.from }) {
+                    let target = CGPoint(x: point.x * model.zoom, y: point.y * model.zoom)
+                    var preview = Path()
+                    preview.move(to: borderPoint(of: source, toward: target))
+                    preview.addLine(to: target)
+                    context.stroke(
+                        preview,
+                        with: .color(Color.accentColor),
+                        style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
+                    )
+                }
+            }
+
+            ForEach(relations) { relation in
+                if let pill = pillPoint(for: relation, in: blocks) {
+                    labelPill(relation)
+                        .position(pill)
+                }
+            }
+        }
+    }
+
+    // MARK: - 几何
+
+    private func center(of block: Block) -> CGPoint {
+        CGPoint(
+            x: (block.frame.x + block.frame.width / 2) * model.zoom,
+            y: (block.frame.y + block.frame.height / 2) * model.zoom
+        )
+    }
+
+    private func pillPoint(for relation: Relation, in blocks: [Block]) -> CGPoint? {
+        guard let from = blocks.first(where: { $0.id == relation.from }),
+              let to = blocks.first(where: { $0.id == relation.to })
+        else { return nil }
+        let a = borderPoint(of: from, toward: center(of: to))
+        let b = borderPoint(of: to, toward: center(of: from))
+        let mid = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+
+        // 两块挨得紧时，居中的胶囊会把两头箭头全吃掉——标签让位，贴到线的一侧。
+        let length = hypot(b.x - a.x, b.y - a.y)
+        guard length < Self.pillRoom else { return mid }
+        guard length > 0 else { return CGPoint(x: mid.x + Self.pillRoom / 2 + 4, y: mid.y) }
+        let nx = -(b.y - a.y) / length
+        let ny = (b.x - a.x) / length
+        let offset = Self.pillRoom / 2 + 4
+        return CGPoint(x: mid.x + nx * offset, y: mid.y + ny * offset)
+    }
+
+    /// 胶囊高度 ~20 + 两端各留一个箭头的位置
+    private static let pillRoom: CGFloat = 34
+
+    /// 中心朝 target 的射线与块边框的交点（外扩 gap），保证线与箭头都落在块外。
+    private func borderPoint(of block: Block, toward target: CGPoint, gap: CGFloat = 2) -> CGPoint {
+        let c = center(of: block)
+        let dx = target.x - c.x
+        let dy = target.y - c.y
+        guard dx != 0 || dy != 0 else { return c }
+        let halfW = block.frame.width * model.zoom / 2 + gap
+        let halfH = block.frame.height * model.zoom / 2 + gap
+        let tx = dx == 0 ? CGFloat.greatestFiniteMagnitude : halfW / abs(dx)
+        let ty = dy == 0 ? CGFloat.greatestFiniteMagnitude : halfH / abs(dy)
+        let t = min(tx, ty)
+        return CGPoint(x: c.x + dx * t, y: c.y + dy * t)
+    }
+
+    /// tip 落在块边框外，所以不必再往内缩——缩了就钻回块里被遮住。
+    private func arrow(in context: inout GraphicsContext, tip: CGPoint, pointingAt angle: CGFloat, color: Color) {
+        let length: CGFloat = 7
+        let spread: CGFloat = 0.45
+        var head = Path()
+        head.move(to: tip)
+        head.addLine(to: CGPoint(
+            x: tip.x - cos(angle - spread) * length,
+            y: tip.y - sin(angle - spread) * length
+        ))
+        head.addLine(to: CGPoint(
+            x: tip.x - cos(angle + spread) * length,
+            y: tip.y - sin(angle + spread) * length
+        ))
+        head.closeSubpath()
+        context.fill(head, with: .color(color))
+    }
+
+    // MARK: - 标签胶囊
+
+    private func labelPill(_ relation: Relation) -> some View {
+        let selected = model.selectedRelation == relation.id
+        return Button {
+            model.selectedRelation = selected ? nil : relation.id
+        } label: {
+            HStack(spacing: 3) {
+                if relation.bidirectional {
+                    Image(systemName: "arrow.left.arrow.right").font(.system(size: 8))
+                }
+                Text(RelationLabelText.short(relation.label))
+                    .font(.system(size: 10))
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                Capsule().fill(.regularMaterial)
+            )
+            .overlay(
+                Capsule().strokeBorder(selected ? Color.accentColor : Color.secondary.opacity(0.35), lineWidth: selected ? 1.5 : 0.5)
+            )
+            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("删除关系", role: .destructive) {
+                model.selectedRelation = relation.id
+                model.deleteSelectedRelation()
+            }
+        }
+        .help("\(RelationLabelText.full(relation.label)) · 点选后可按 Delete 删除")
+    }
+}
+
+enum RelationLabelText {
+    static func short(_ label: RelationLabel) -> String {
+        switch label {
+        case .supports: return "支持"
+        case .cites: return "引用"
+        case .contrasts: return "对比"
+        case .extends: return "延伸"
+        }
+    }
+
+    static func full(_ label: RelationLabel) -> String {
+        switch label {
+        case .supports: return "支持：B 是 A 的论据"
+        case .cites: return "引用：B 引用了 A"
+        case .contrasts: return "对比：A 与 B 观点相反"
+        case .extends: return "延伸：B 是 A 的延伸"
+        }
+    }
+}

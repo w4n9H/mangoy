@@ -24,7 +24,10 @@ fi
 export DEVELOPER_DIR="$DEV"
 
 LOG="${MANGOY_GATE_LOG:-/tmp/mangoy-gate.log}"
-DD="${MANGOY_GATE_DD:-/tmp/mangoy-dd}"
+# 产物留在项目内 build/：门禁验的二进制和手动 open 的必须是同一个，
+# 否则「门禁绿了但界面没变」这种假象每次都要重新排查（已踩：改完 fit 仍显示旧行为）。
+DD="${MANGOY_GATE_DD:-$ROOT/build}"
+APP="$DD/Build/Products/Debug/mangoy.app"
 : > "$LOG"
 FAILED=0
 
@@ -82,7 +85,5 @@ if [[ $FAILED -ne 0 ]]; then
     exit 1
 fi
 
-if [[ "${MANGOY_GATE_KEEP:-0}" != "1" ]]; then
-    rm -rf "$DD"
-fi
 echo "GATE GREEN  (log: $LOG)"
+echo "app: $APP"

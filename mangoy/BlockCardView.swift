@@ -11,6 +11,7 @@ struct BlockCardView: View {
     @GestureState private var dragOffset: CGSize = .zero
     @State private var resizePreview: Frame?
     @State private var draft: String?
+    @State private var hovering = false
 
     private var zoom: CGFloat { model.zoom }
     private var isSelected: Bool { model.selection.contains(block.id) }
@@ -23,6 +24,7 @@ struct BlockCardView: View {
             .frame(width: max(1, displayFrame.width * zoom), height: max(1, displayFrame.height * zoom))
             .overlay(border)
             .overlay(alignment: .topLeading) { handles }
+            .overlay(alignment: .trailing) { connectHandle }
             .position(
                 x: (displayFrame.x + displayFrame.width / 2) * zoom,
                 y: (displayFrame.y + displayFrame.height / 2) * zoom
@@ -43,6 +45,34 @@ struct BlockCardView: View {
                 if current != block.id { commitDraft() }
             }
             .onExitCommand { model.editingBlock = nil }
+            .onHover { hovering = $0 }
+    }
+
+    // MARK: - 拉关系
+
+    /// 悬停时右边缘出现连接点，拖到另一个块上松手 → 弹语义标签选择。
+    @ViewBuilder
+    private var connectHandle: some View {
+        if hovering && !isEditing && block.kind != .group {
+            Circle()
+                .fill(model.linkDrag?.from == block.id ? Color.accentColor : Color.secondary.opacity(0.5))
+                .frame(width: 9, height: 9)
+                .offset(x: 6)
+                .gesture(linkGesture)
+                .help("拖到另一个块上建立关系")
+        }
+    }
+
+    private var linkGesture: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named("board"))
+            .onChanged { value in
+                if model.linkDrag == nil { model.beginLink(from: block.id) }
+                model.updateLink(to: CGPoint(x: value.location.x / zoom, y: value.location.y / zoom))
+            }
+            .onEnded { value in
+                if model.linkDrag == nil { model.beginLink(from: block.id) }
+                model.endLink(at: CGPoint(x: value.location.x / zoom, y: value.location.y / zoom))
+            }
     }
 
     // MARK: - 内容

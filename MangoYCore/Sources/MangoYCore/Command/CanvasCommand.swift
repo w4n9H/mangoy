@@ -50,6 +50,9 @@ public enum CanvasCommand: Sendable {
     case resizeCanvas(CanvasID, Size)
     case archiveCanvas(CanvasID, Bool)
     case deleteCanvas(CanvasID)
+    /// 复制画布：块/关系/分组一键深拷贝，**新 ID 全套**（改副本不影响原件）。
+    /// 标签按名字复用，不复制标签对象本身。
+    case duplicateCanvas(CanvasID)
 
     case addBlock(canvas: CanvasID, kind: BlockKind, frame: Frame, title: String?, text: String, source: Source?)
     case renameBlockTitle(BlockID, String?)

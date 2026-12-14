@@ -114,7 +114,7 @@ public enum RelationLabel: String, Hashable, Sendable, Codable, CaseIterable {
     case extends
 }
 
-public struct Relation: Hashable, Sendable, Codable {
+public struct Relation: Hashable, Sendable, Codable, Identifiable {
     public var id: RelationID
     public var canvasID: CanvasID
     public var from: BlockID
