@@ -38,7 +38,6 @@ final class WorkspaceModel: ObservableObject {
     @Published var viewport: CGSize = .zero
     /// 首次进入画布时自动"适应内容"一次（2400×1600 在 100% 下塞不进任何窗口）
     var needsInitialFit = true
-
     init(store: CanvasStore = CanvasStore()) {
         self.store = store
         // PRD 03：默认进入最近编辑的画布，而不是空白首页。
@@ -205,7 +204,9 @@ final class WorkspaceModel: ObservableObject {
 
     func newCanvas() {
         let index = store.canvases(includingArchived: true).count + 1
-        if let id = apply(.createCanvas(title: "画布 \(index)", size: Size(CanvasDefaults.size))) {
+        // 尺寸档由设置页「通用 → 新建画布尺寸」定（`CanvasSizePreset`），只影响新建；
+        // 已有画布的事件流里各自带着自己的尺寸。
+        if let id = apply(.createCanvas(title: "画布 \(index)", size: Size(CanvasSizePreset.current.size))) {
             selectedCanvas = CanvasID(raw: id)
             needsInitialFit = true
             selection = []
@@ -421,13 +422,35 @@ final class WorkspaceModel: ObservableObject {
     /// 块内编辑时把标准编辑命令让回第一响应者（NSTextView），否则跑画布自己的动作。
     /// 菜单快捷键**先于**第一响应者匹配，禁用的菜单项也不会把键落回去 —— 只能在这里显式转发，
     /// 不然编辑时 ⌘A/⌘C/⌘V 全是死的（实测：⌘A 不选中、⌘C 不写剪贴板）。
+    /// 菜单里的编辑动作先交给第一响应者，再退回画布语义。
+    ///
+    /// ⚠️ 判据**不能**是 `editingBlock != nil`：那是"画布块正在编辑"，而设置窗里根本没有块 ——
+    ///    原实现这么写，⌘V 在设置页被整条吞掉（boss:「这个 api key 的输入框都不支持复制，你想我手打吗」）。
+    ///    块编辑器和字段编辑器都是 `NSTextView`（field editor 是窗口借用的那个）。
+    /// ⚠️ 用 `NSApplication.shared` 而不是 `NSApp`：`NSApp` 是 `NSApplication!`，而菜单（Commands）
+    ///    在场景装配阶段就会被求值，那时 `NSApp` 还没赋值 —— 强解包直接 `Fatal error`（启动即崩）。
     func routeEdit(_ selector: Selector, fallback: @escaping () -> Void) {
-        if editingBlock != nil, let responder = NSApp.keyWindow?.firstResponder as? NSTextView,
-           responder.responds(to: selector) {
-            NSApp.sendAction(selector, to: responder, from: nil)
-        } else {
-            fallback()
+        // ⚠️ 只看"是 NSTextView"不够：主窗启动时库面板的搜索框会拿到第一响应者，
+        //    它同样是个 NSTextView 字段编辑器 —— 块选中着按 ⌘C 会被转给那个空搜索框，
+        //    画布拷贝静默丢（实测剪贴板为空）。判据按三条优先级：
+        let keyWindow = NSApplication.shared.keyWindow
+        if let responder = keyWindow?.firstResponder as? NSTextView, responder.responds(to: selector) {
+            // ① 块正在编辑：⌘A/⌘C/⌘X/⌘V 全是文本语义，直接给它
+            if editingBlock != nil {
+                NSApplication.shared.sendAction(selector, to: responder, from: nil)
+                return
+            }
+            // ② 设置窗里的字段：整窗没有画布，任何字段都该拿到
+            // ③ 主窗里的字段（库搜索 / 画布内查找）：**有选中文本**才让路，否则把动作留给画布
+            if responder.isFieldEditor {
+                let inSettings = keyWindow?.identifier?.rawValue.contains("SwiftUI_Settings") ?? false
+                if inSettings || responder.selectedRange().length > 0 {
+                    NSApplication.shared.sendAction(selector, to: responder, from: nil)
+                    return
+                }
+            }
         }
+        fallback()
     }
 
     func copySelectionText() {

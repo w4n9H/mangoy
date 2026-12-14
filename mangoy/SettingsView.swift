@@ -1,0 +1,407 @@
+import AppKit
+import SwiftUI
+import MangoYCore
+
+/// 设置窗的**外壳**：左列分类（`List` 的 sidebar 样式）+ 右栏卡片流。
+///
+/// 版式照 MangoX `Views/Settings/SettingsCategory.swift`（`SettingsShell`）与
+/// `SettingsView.settingsCard()`：卡片 `padding 16 / 圆角 10 / 1px 描边`，
+/// 行 = 左「13 semibold 标题 + 3pt + 11 muted 说明」、右控件，段间 `Divider`。
+///
+/// ⚠️ 上一版把「只有一把 key」当成「不需要分类栏」，那是看错了范围 —— 外观、新建画布尺寸、
+///    库位置与规模、版本都是可配/可查的，一列竖着堆下去就是 MangoX 之前那个「排版太混乱」。
+///
+/// 分类的判据是 MangoX 那条：**按用户要干什么分，不按代码里 section 的先后**。
+/// 只放**今天真能改或真能查**的项 —— 没有消费方的开关（如默认模型/思考强度，P2.5 才有输入条）
+/// 宁可先不出现，也不摆一个拨了没反应的控件。
+struct SettingsView: View {
+    /// 非可选：`List` 的可选 selection 会在「再点一次当前行」时被置 nil（空态），
+    /// 而设置窗永远得有一页 —— 所以在这里把 nil 吃掉，不让它透传。
+    @State private var category: SettingsCategory = .general
+
+    var body: some View {
+        HStack(spacing: 0) {
+            List(SettingsCategory.allCases,
+                 selection: Binding<SettingsCategory?>(get: { category },
+                                                       set: { if let picked = $0 { category = picked } })) { item in
+                Label(item.title, systemImage: item.icon)
+                    .tag(item)
+            }
+            .listStyle(.sidebar)
+            .frame(width: 176)
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    switch category {
+                    case .general: GeneralSettingsPage()
+                    case .model: AgentSettingsPage()
+                    case .data: DataSettingsPage()
+                    case .about: AboutSettingsPage()
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(width: 800, height: 400)
+        .onAppear {
+            // SwiftUI `Settings` 场景的窗题是「<App 名> Settings」，本 App 没有本地化表 ⇒
+            // 中文界面里只剩一个英文词。判据用 SwiftUI 自己的窗口 identifier（实测
+            // `com_apple_SwiftUI_Settings_window`），拿不到就不动 —— **不按标题猜**，猜错会改到主窗口。
+            DispatchQueue.main.async {
+                for window in NSApp.windows where window.identifier?.rawValue.contains("Settings") == true {
+                    window.title = "设置"
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 分类
+
+enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
+    case general, model, data, about
+
+    var id: String { rawValue }
+
+    /// 用**线条字形**不用 `.fill`：这一列是导航，实心图标会在选中行里和胶囊底抢注意力。
+    var icon: String {
+        switch self {
+        case .general: "slider.horizontal.3"
+        case .model: "cpu"
+        case .data: "externaldrive"
+        case .about: "info.circle"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .general: "通用"
+        case .model: "模型"
+        case .data: "数据"
+        case .about: "关于"
+        }
+    }
+}
+
+// MARK: - 通用
+
+/// 外观 + 新建画布尺寸。两项都**立刻生效**，不留「重启后生效」。
+private struct GeneralSettingsPage: View {
+    @AppStorage(AppAppearance.defaultsKey) private var appearanceRaw = AppAppearance.system.rawValue
+    @AppStorage(CanvasSizePreset.defaultsKey) private var sizeRaw = CanvasSizePreset.standard.rawValue
+    @AppStorage(CanvasViewOptions.autoFitKey) private var autoFit = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            // 一张卡只放一行时**不要**再写卡片头 —— 那会变成「外观 / 外观」两行同一个词。
+            // MangoX 的外观卡就是这么写的：行标题即卡片标题，说明挂在行上。
+            settingsRow(title: "外观",
+                        detail: "跟随系统 = 由 macOS 的浅色/深色设置决定。切换立即生效，影响全 App（含本窗）；浅色/深色是 App 级的，不改系统设置。") {
+                Picker("", selection: $appearanceRaw) {
+                    ForEach(AppAppearance.allCases) { mode in
+                        Text(mode.label).tag(mode.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+            .settingsCard()
+
+            settingsRow(title: "新建画布尺寸",
+                        detail: "只影响之后新建的画布；已有画布保留自己的尺寸（1024×768 ~ 4096×3072）。三档都是 3:2，内容多的时候用大档，别靠缩放硬塞。") {
+                Picker("", selection: $sizeRaw) {
+                    ForEach(CanvasSizePreset.allCases) { preset in
+                        Text(preset.label).tag(preset.rawValue)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
+            }
+            .settingsCard()
+
+            settingsRow(title: "打开画布时适应内容",
+                        detail: "开 = 按块的包围盒缩放到刚好装下（空画布 100%）；关 = 一律 100% 打开，缩放自己来。") {
+                Toggle("", isOn: $autoFit)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .fixedSize()
+            }
+            .settingsCard()
+        }
+        // 只在真的改了才动 `NSApp.appearance` —— 打开设置页就重设一遍会把
+        // DEBUG 走查用的 `MANGOY_DEBUG_DARK` 覆盖掉。
+        .onChange(of: appearanceRaw) { _, new in
+            NSApp.appearance = AppAppearance(rawValue: new)?.appearance
+        }
+    }
+}
+
+/// App 级外观。三档与 MangoX 同款，但**走 `NSApp.appearance`**：
+/// `.preferredColorScheme` 只作用于挂了它的那棵视图树，管不到 AppKit 的菜单/弹窗。
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    static let defaultsKey = "ui.appearance"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .system: "跟随系统"
+        case .light: "浅色"
+        case .dark: "深色"
+        }
+    }
+
+    var appearance: NSAppearance? {
+        switch self {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+
+    static var current: AppAppearance {
+        AppAppearance(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .system
+    }
+
+    /// 启动时套一次。放在主窗口 `onAppear` —— App init 阶段 `NSApp` 还不保证能改外观。
+    @MainActor static func applyCurrent() {
+        NSApp.appearance = current.appearance
+    }
+}
+
+/// 画布视图层面的开关（不是造型偏好，是"打开时要不要自动缩"）。
+enum CanvasViewOptions {
+    static let autoFitKey = "canvas.autoFitOnOpen"
+
+    static var autoFitOnOpen: Bool {
+        UserDefaults.standard.object(forKey: autoFitKey) as? Bool ?? true
+    }
+}
+
+/// 新建画布的尺寸档。取值必须落在 `CanvasDefaults.minSize…maxSize` 之间（store 会校验）。
+enum CanvasSizePreset: String, CaseIterable, Identifiable {
+    case small = "1800x1200"
+    case standard = "2400x1600"
+    case large = "3600x2400"
+
+    static let defaultsKey = "canvas.newSize"
+
+    var id: String { rawValue }
+
+    var size: CGSize {
+        switch self {
+        case .small: CGSize(width: 1800, height: 1200)
+        case .standard: CGSize(width: 2400, height: 1600)
+        case .large: CGSize(width: 3600, height: 2400)
+        }
+    }
+
+    var label: String {
+        "\(Int(size.width)) × \(Int(size.height))" + (self == .standard ? "（默认）" : "")
+    }
+
+    static var current: CanvasSizePreset {
+        CanvasSizePreset(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .standard
+    }
+}
+
+// MARK: - 数据
+
+/// 库位置 + 规模。**只读** —— 清理/迁移不该在设置页里一键做完。
+private struct DataSettingsPage: View {
+    @EnvironmentObject private var model: WorkspaceModel
+    @State private var stats: Stats?
+
+    private struct Stats {
+        var canvases: Int
+        var archived: Int
+        var blocks: Int
+        var events: Int
+    }
+
+    private var root: URL { PersistenceConfig.standard.logRoot }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsCardHeader(title: "画布库",
+                                   detail: "事件流是唯一真相（append-only）；SQLite 只是投影，删掉还能从事件流重建。")
+                Divider()
+                settingsRow(title: "位置", detail: "画布、事件流与投影库都在这一个目录里。") {
+                    HStack(spacing: 8) {
+                        Text(root.path)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                            .frame(width: 240, alignment: .trailing)
+                            .help(root.path)
+                        Button("在 Finder 中显示") {
+                            NSWorkspace.shared.activateFileViewerSelecting([root])
+                        }
+                        .fixedSize()
+                    }
+                }
+                Divider()
+                settingsRow(title: "规模", detail: "块数与事件条数是当前库里的实际数量（含归档画布）。") {
+                    Text(statsText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+            .settingsCard()
+
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsCardHeader(title: "说明", detail: nil)
+                VStack(alignment: .leading, spacing: 4) {
+                    note("撤销/重做也是事件（`undo(target:)`），不做「把日志改回去」，所以事件条数只增不减。")
+                    note("撤销深度 \(CanvasDefaults.undoDepth) 步；块上限 \(CanvasDefaults.blockLimit) 块/画布。")
+                    note("测试或多套数据时可以设 `MANGOY_HOME` 指到临时目录，不必动这份库。")
+                }
+            }
+            .settingsCard()
+        }
+        .task { refresh() }
+    }
+
+    private var statsText: String {
+        guard let stats else { return "统计中…" }
+        return "\(stats.canvases) 张画布（归档 \(stats.archived)）· \(stats.blocks) 块 · \(stats.events) 条事件"
+    }
+
+    private func refresh() {
+        let all = model.store.canvases(includingArchived: true)
+        var blocks = 0
+        var events = 0
+        for canvas in all {
+            blocks += model.store.blocks(in: canvas.id).count
+            events += model.store.events(of: canvas.id).count
+        }
+        stats = Stats(canvases: all.count,
+                      archived: all.filter(\.archived).count,
+                      blocks: blocks,
+                      events: events)
+    }
+
+    private func note(_ text: LocalizedStringKey) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+// MARK: - 关于
+
+private struct AboutSettingsPage: View {
+    private var version: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "\(short)（build \(build)）"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsCardHeader(title: "MangoY", detail: "有限画布上的知识现场：一句话 → 一张可编辑的图。")
+                Divider()
+                settingsRow(title: "版本", detail: "本机安装的这一份。") {
+                    Text(version)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .textSelection(.enabled)
+                }
+                Divider()
+                settingsRow(title: "仓库", detail: "源码与变更记录。") {
+                    Button("github.com/w4n9H/mangoy") {
+                        if let url = URL(string: "https://github.com/w4n9H/mangoy") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .fixedSize()
+                }
+            }
+            .settingsCard()
+
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsCardHeader(title: "说明", detail: nil)
+                Text("数据全部在本机：`~/.mangoy` 一个目录，不联网同步、不采集使用数据。只有你主动用 Agent 时，查询文本与网页地址才会发给 api.deepseek.com。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .settingsCard()
+        }
+    }
+}
+
+// MARK: - 共用的卡片与行（度量抄 MangoX）
+
+struct SettingsCardHeader: View {
+    let title: LocalizedStringKey
+    let detail: LocalizedStringKey?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+            if let detail {
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+struct SettingsRow<Control: View>: View {
+    let title: LocalizedStringKey
+    let detail: LocalizedStringKey
+    /// 闭包而不是现成视图 —— `@ViewBuilder` 只能挂在闭包属性上（写成 `var control: Control`
+    /// 时 memberwise init 收发成视图，调用点的尾闭包语法直接编不过）。
+    @ViewBuilder var control: () -> Control
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            control()
+        }
+    }
+}
+
+extension View {
+    /// 用法与原 `SettingsRow.swift` 一字不差，调用点不用改。
+    func settingsRow<Control: View>(title: LocalizedStringKey,
+                                    detail: LocalizedStringKey,
+                                    @ViewBuilder control: @escaping () -> Control) -> some View {
+        SettingsRow(title: title, detail: detail, control: control)
+    }
+
+    /// padding 16 / 圆角 10 / 1px 描边 —— 抄 `SettingsView.settingsCard()` 的度量。
+    func settingsCard() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(Color(nsColor: .textBackgroundColor)))
+            .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
+    }
+}

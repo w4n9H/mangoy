@@ -208,7 +208,8 @@ struct CanvasPane: View {
 
     private func fitIfNeeded() {
         guard model.needsInitialFit, model.canvas != nil, model.viewport.width > 0 else { return }
-        model.fit()
+        // 设置页「通用 → 打开画布时适应内容」：关掉就一律 100% 打开，不按内容缩。
+        if CanvasViewOptions.autoFitOnOpen { model.fit() } else { model.zoomReset() }
         model.needsInitialFit = false
     }
 

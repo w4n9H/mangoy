@@ -25,6 +25,11 @@ struct MangoYApp: App {
         .defaultSize(width: 1285, height: 781)
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified)
+        // P2.1：设置页（⌘, 由系统挂在 App 菜单上）。左分类 + 右卡片，见 `SettingsView.swift`。
+        Settings {
+            SettingsView()
+                .environmentObject(model)
+        }
         .commands {
             CommandGroup(replacing: .undoRedo) {
                 Button("撤销") { model.undo() }
@@ -48,23 +53,25 @@ struct MangoYApp: App {
                 .disabled(model.canvas == nil)
             }
             // 系统「全选」占着 ⌘A 且优先，只能整组替换掉 pasteboard 才能拿到这个键。
-            // 代价：菜单栏不再有剪切/复制/粘贴项 —— 块内编辑时靠 `routeEdit` 显式转发给 NSTextView。
+            // 代价：菜单栏这几个不再是系统项 —— 一律靠 `routeEdit` 转发给第一响应者
+            // （块编辑器、设置页的 key 输入框都是 NSTextView），没有文本焦点才走画布语义。
             CommandGroup(replacing: .pasteboard) {
+                // ⚠️ 这四项**一律不挂 `.disabled`**：`enabled` 跟着"第一响应者是不是文本控件"变的写法
+                //    实测不刷新 —— 点进设置页的 key 输入框后，菜单项仍是 disabled，⌘V 直接被吞
+                //    （2026-12-14：「这个 api key 的输入框都不支持复制，你想我手打吗」）。
+                //    所以改成恒启用 + `routeEdit` 现场判：有文本焦点就转发，没有才走画布语义。
+                //    代价：没有文本焦点时按 ⌘C 会弹一句「选中的块没有正文可复制」，不算问题。
                 Button("全选块") { model.routeEdit(#selector(NSText.selectAll(_:))) { model.selectAll() } }
                     .keyboardShortcut("a", modifiers: .command)
-                    .disabled(model.canvas == nil)
                 Button("在画布内查找") { model.openFind() }
                     .keyboardShortcut("f", modifiers: .command)
                     .disabled(model.canvas == nil)
                 Button("拷贝正文") { model.routeEdit(#selector(NSText.copy(_:))) { model.copySelectionText() } }
                     .keyboardShortcut("c", modifiers: .command)
-                    .disabled(model.canvas == nil || (model.selection.isEmpty && model.editingBlock == nil))
                 Button("剪切") { model.routeEdit(#selector(NSText.cut(_:))) {} }
                     .keyboardShortcut("x", modifiers: .command)
-                    .disabled(model.editingBlock == nil)
                 Button("粘贴") { model.routeEdit(#selector(NSText.paste(_:))) {} }
                     .keyboardShortcut("v", modifiers: .command)
-                    .disabled(model.editingBlock == nil)
             }
             CommandMenu("画布") {
                 Button("适应内容") { model.fit() }

@@ -27,6 +27,8 @@ struct RootView: View {
         )
         #endif
         .onAppear {
+            // 设置里选的外观（`ui.appearance`）在启动时套一次；改的时候由设置页自己 apply。
+            AppAppearance.applyCurrent()
             #if DEBUG
             // 从终端直接跑二进制时不会自动到前台（LaunchServices 不知道这个实例），走查截图全靠它
             NSApp.activate(ignoringOtherApps: true)
