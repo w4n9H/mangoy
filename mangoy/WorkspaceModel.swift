@@ -380,6 +380,9 @@ final class WorkspaceModel: ObservableObject {
             height: min(target, canvas.size.height - block.frame.y)
         )
         guard frame.height >= Frame.minHeight else { return }
+        // 贴到画布底边时高度会被夹住：此时内容仍然更高，每次量高都算得出同一个 frame。
+        // 不加这道相等判断就会每帧发一条 setFrames，事件流被灌满、撤销栈被冲光。
+        guard frame != block.frame else { return }
         apply(.setFrames([FrameUpdate(id: id, frame: frame)]))
     }
 
