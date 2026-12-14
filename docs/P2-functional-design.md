@@ -146,7 +146,7 @@
 
 **校验与一次修复**（`CanvasDraftValidator`）：
 - 键缺失 / 类型错 / 下标越界 / `from == to` / 重复边 / `sections` 不在 4–12 → 把**错误清单**拼进一条 user 消息重问**一次**（不是重试整条流水线）。仍不合格 → 走"降级产物"：把已有素材按段切成 4–6 块纯文本（无关系），并在右栏写明"结构没成，已按段落落地"。
-- `relations` 为空但 `sections ≥ 4` → 同样修复一次；再空则接受 0 边（不造假边）。
+- `relations` 少于 3 条（schema 的 `≥ 3`）但 `sections ≥ 4` → 同样修复一次；修完仍为空则接受 0 边（不造假边），仍是 1–2 条则按不合格走降级。
 - 超过 12 段 → 截到 12，多出的内容合并进最后一块，尾部标"（已合并 N 段）"。
 
 ### 4.3 检索/读取那一步：Search / Fetch 的硬参数（照抄 MangoX 的实测配置）
@@ -340,7 +340,7 @@ flash · 思考高 · 输入判定「主题」
 |---|---|---|---|
 | **P2.1** ✅ | 已实现（2026-12-14）：`DeepSeekClient` + `HTTPClient`（`URLSession`，协议注入供假传输）+ `SecretStore` / `KeychainSecretStore`（service `cn.mangoy.secrets`）+ 设置页「模型」页 | 存/清 key；真 key 实测「连通 · 可用模型 2 个（deepseek-flash / deepseek-v4-pro）」 | 单测 81 cases；真机 401 文案与真实 key 200 各一次 |
 | **P2.2** ✅ | 已实现（2026-12-14）：`SearchClient` / `FetchClient` + `UrlGuard` + `RetryPolicy` / `TextBudget`；`DeepSeekError` 加 `.fetchUnavailable(403/404)` 一档 | 35 条新单测（假传输，零联网）；修掉两个真 bug：不可重试码被宽 `catch` 捞回又重试满 5 次、放弃前多睡一次 4s | 门禁绿：step1 117 用例（116 pass + 1 跳过）· step2 0 warning。**真 key 端到端留到 P2.5 手测**（本步只验参数与分流） |
-| **P2.3** | `CanvasDraft` 解码 + `CanvasDraftValidator` + 一次修复 | — | 单测：合法/缺键/越界/自环/重复边/13 段 各一条；修复请求只发一次 |
+| **P2.3** ✅ | 已实现（2026-12-14）：`CanvasDraft` / `DraftRole` / `DraftIssue` / `CanvasDraftValidator` / `DraftAssembler`（一次修复）/ `DraftFallback` | 28 条新单测；**坑**：`any is Bool` 会把 `NSNumber` 的 0/1 认成布尔，关系 from=0/to=1 全被丢（改用 `CFBooleanGetTypeID` 区分） | 门禁绿：step1 145 用例（144 pass + 1 跳过）· step2 0 warning。合法/缺键/越界/自环/重复边/13 段各一条；修复请求只发一次（spy 计次） |
 | **P2.4** | `CanvasLayoutPacker` + 两趟量高 + 一次 `setFrames` | 假素材也能出一张排版干净的画布 | 单测：确定性、无重叠、界内；缩放下限断言 |
 | **P2.5** | `AgentInputBar` + 输入识别 + `AgentSession` 流水线编排 + 右栏步骤条 + 取消 + 计费读数 | 同一条输入条跑三种输入各一次 | 手测清单 §9 全过；`kill -9` 无残留 |
 | **P2.6** | 失败路径收口（六种）+ 空态/错误文案 + 文档回填 | 断网、错 key、无余额都能说人话 | 六种失败各手测一次，画布零残留 |
