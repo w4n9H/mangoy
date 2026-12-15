@@ -172,10 +172,10 @@ struct RootView: View {
                     Text(item.label)
                         .font(.system(size: 11, weight: active ? .semibold : .regular))
                         .foregroundStyle(active ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
                         .background(
-                            Capsule().fill(active ? Color.accentColor.opacity(0.18) : Color.clear)
+                            Capsule().fill(active ? Color.accentColor.opacity(0.16) : Color.clear)
                         )
                         .contentShape(Capsule())
                 }
@@ -183,9 +183,9 @@ struct RootView: View {
                 .help("\(item.label)（\(item.shortcutHint)）")
             }
         }
-        .padding(3)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 0.5))
+        .padding(2)
+        // 与顶栏同底色系：只留一层极浅的 tint，不描边不堆材质（之前 regularMaterial 在标题栏上像块灰补丁）
+        .background(Capsule().fill(Color.primary.opacity(0.055)))
     }
 
     private var inspectorToggle: some View {

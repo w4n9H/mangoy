@@ -26,7 +26,8 @@ struct MangoYApp: App {
         }
         .defaultSize(width: 1285, height: 781)
         .windowResizability(.contentMinSize)
-        .windowToolbarStyle(.unified)
+        // P4.2：紧凑工具栏 —— 模式切换放标题栏里时别把顶栏撑高、占画布空间
+        .windowToolbarStyle(.unifiedCompact)
         // P2.1：设置页（⌘, 由系统挂在 App 菜单上）。左分类 + 右卡片，见 `SettingsView.swift`。
         Settings {
             SettingsView()
