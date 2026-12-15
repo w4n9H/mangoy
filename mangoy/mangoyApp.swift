@@ -12,6 +12,8 @@ struct MangoYApp: App {
             fallback.errorMessage = "打不开 ~/.mangoy，本次改动不会保存"
             return fallback
         }
+        // P3 §6.1：UI 起来之前把上次异常退出没收尾的轮次收口（撤回未定稿轮 + 合成 finish）
+        AgentRecovery.recover(store: store, traceStore: AgentTraceStore())
         DebugSeed.seedIfNeeded(store)
         return WorkspaceModel(store: store)
     }()
