@@ -6,7 +6,10 @@ import Foundation
 /// 所有写操作包在一个事务里：崩在半个事务上，`last_seq` 会谎报进度，后面就再也不会补差额了。
 @MainActor
 public final class Projection {
-    private let box: SQLiteBox
+    let box: SQLiteBox
+    /// P4：全文索引状态。FTS5 不可用 / 表坏了不挡启动，由 `SearchIndex.prepare` 报 `.broken`
+    var searchAvailable = false
+    var searchFault: String?
 
     public init(databaseURL: URL) throws {
         try FileManager.default.createDirectory(
@@ -83,6 +86,18 @@ public final class Projection {
         try addColumnIfMissing("blocks", column: "tint", definition: "TEXT NOT NULL DEFAULT 'plain'")
         try addColumnIfMissing("blocks", column: "font_scale", definition: "TEXT NOT NULL DEFAULT 'medium'")
         try addColumnIfMissing("blocks", column: "align", definition: "TEXT NOT NULL DEFAULT 'leading'")
+
+        // P4：全文索引也是投影的一部分（派生数据，随时可丢重建，D1 不变）
+        try box.execute("CREATE TABLE IF NOT EXISTS search_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+        searchAvailable = SearchIndex.isAvailable()
+        if searchAvailable {
+            do {
+                try ensureFTSTable()
+            } catch {
+                searchAvailable = false
+                searchFault = "建全文索引表失败：\(error)"
+            }
+        }
     }
 
     private func addColumnIfMissing(_ table: String, column: String, definition: String) throws {
@@ -248,6 +263,7 @@ public final class Projection {
     }
 
     private func deleteRows(of canvas: CanvasID) throws {
+        deleteFTS(canvas: canvas)
         let key = SQLValue.text(canvas.raw.uuidString)
         try box.run(
             "DELETE FROM relations WHERE canvas_id = ? OR from_id IN (SELECT id FROM blocks WHERE canvas_id = ?);",
@@ -328,13 +344,16 @@ public final class Projection {
                 .text(block.style.shape.rawValue), .text(block.style.tint.rawValue),
                 .text(block.style.fontScale.rawValue), .text(block.style.align.rawValue),
             ])
+            syncFTS(blockID: block.id)
 
         case .blockTitle(let id, let title):
             try box.run("UPDATE blocks SET title = ? WHERE id = ?;",
                         [title.map { .text($0) } ?? .null, .text(id.raw.uuidString)])
+            syncFTS(blockID: id)
 
         case .blockText(let id, let text):
             try box.run("UPDATE blocks SET text = ? WHERE id = ?;", [.text(text), .text(id.raw.uuidString)])
+            syncFTS(blockID: id)
 
         case .blockStyle(let id, let style):
             try box.run("UPDATE blocks SET shape = ?, tint = ?, font_scale = ?, align = ? WHERE id = ?;", [
@@ -365,6 +384,7 @@ public final class Projection {
                 try box.run("DELETE FROM relations WHERE from_id = ? OR to_id = ?;", [key, key])
                 try box.run("DELETE FROM blocks WHERE id = ?;", [key])
             }
+            deleteFTS(blockIDs: ids)
 
         case .blockGroup(let ids, let group):
             for id in ids {
