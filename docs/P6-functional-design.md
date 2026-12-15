@@ -4,7 +4,7 @@
 > 输入：`P0-functional-design.md` §4 的 P6 行（打磨与指标；出口「200 块画布拖动 ≥30fps；五项行为信号可读」）+ PRD 09 成功指标（五个行为信号）+ 2026-12-15 需求补充：
 > **P6 内部重排为三段，且按此顺序做**：**① UI 调整与使用体验优化（最高优先）→ ② 性能与代码审查（一起做）→ ③ 快捷键、空态、本地指标埋点**。
 > 这一页只回答一件事：**功能已经齐了（P5 收口），怎样把它做成"每天愿意打开"的产品——先像样，再稳，最后顺。**
-> 配色参考：**DeepSeek「小肥鱼 / 鲸蓝」风格**（网页端与流行二创的共同底色：鲸蓝 `#4D6BFE`、主操作 `#3964FE`、纸白 / 冰蓝浅底、深海墨蓝暗色；单一强调色 + 克制纸面 + 阅读友好行高；不搬吉祥物 / 贴纸 / 二次元元素）。交互与 token 分层参考 **MangoX**（已调教成熟的那套：集中 token、叠加态 hover/selected、单一强调色、卡片度量、对比度守卫、设置窗版式）。
+> 配色参考：**DeepSeek「小肥鱼 / 鲸蓝」风格**（网页端与流行二创的共同底色：鲸蓝 `#4D6BFE`、主操作 `#3056F5`、纸白 / 冰蓝浅底、深海墨蓝暗色；单一强调色 + 克制纸面 + 阅读友好行高；不搬吉祥物 / 贴纸 / 二次元元素）。交互与 token 分层参考 **MangoX**（已调教成熟的那套：集中 token、叠加态 hover/selected、单一强调色、卡片度量、对比度守卫、设置窗版式）。
 
 ---
 
@@ -113,7 +113,7 @@
 | `hover` | `rgba(19,23,34,0.05)` | 悬停叠加层 | overlay，不固定实色 |
 | `selected` | `rgba(77,107,254,0.10)` | 选中行 / 选中块的柔底 | 与 `accentSoft` 同族 |
 | `accent` | `#4D6BFE` | 鲸蓝：图标 / 选中描边 / 链接 / 品牌标识 | on `#FFFFFF` 4.33:1（仅图标 / 大号 / 非正文） |
-| `accentAction` | `#3964FE` | 主按钮填充 / 小号链接文字 | 白字 on `#3964FE` 4.74:1；文字 on 白 4.74:1 |
+| `accentAction` | `#3056F5` | 主按钮填充 / 小号链接文字 | 白字 on `#3056F5` 5.56:1；文字 on 白 5.56:1 / on `accentSoft` 4.80:1 / on `bgBase` 5.20:1 |
 | `accentSoft` | `#E9EEFF` | 胶囊选中底 / 徽标底 / 淡蓝气泡 | 文字 `#131722` on 它 15.5:1 |
 | `onAccent` | `#FFFFFF` | 主按钮上的字 / 图标 | 配 `accentAction` 用 |
 | `userBubble` | `#EAF0FF` | 用户输入 / 提问气泡 | 对 DeepSeek「人靠气泡、模型靠排版」的直接借鉴 |
@@ -451,7 +451,7 @@ struct MetricEvent: Codable, Sendable {
 
 ## 9. 待拍板（每条带我的建议）
 
-1. **主色方向（2026-12-15 已确认参考 DeepSeek 小肥鱼风格）**：建议**鲸蓝 #4D6BFE（选中 / 图标）/ #3964FE（主操作）/ 纸白 #F6F7FB / 深海墨蓝 #0B0D14** 作为 MangoY 新主色，替换系统蓝；`BlockAppearance` 的 7 个 tint 保留语义并降饱和重画。若你更想保留一点 MangoX 的「紫调」只做点缀，也请说——默认按纯鲸蓝。
+1. **主色方向（2026-12-15 已确认参考 DeepSeek 小肥鱼风格）**：建议**鲸蓝 #4D6BFE（选中 / 图标）/ #3056F5（主操作）/ 纸白 #F6F7FB / 深海墨蓝 #0B0D14** 作为 MangoY 新主色，替换系统蓝；`BlockAppearance` 的 7 个 tint 保留语义并降饱和重画。若你更想保留一点 MangoX 的「紫调」只做点缀，也请说——默认按纯鲸蓝。
 2. **外观档位**：建议保留 `跟随系统 / 浅色 / 深色` 三档（复用 `ui.appearance`，老用户值不动）；**不加** MangoX 的 EVA 式第四档固定皮肤（那是 MangoX 专属）。若想要一个「深海」固定档（等同深色 + 鲸蓝），可另说。
 3. **字体方案**：建议 UI 用系统 SF Pro + PingFang SC、等宽用系统 SF Mono / `.monospaced`（零字体依赖）；是否像 MangoX 打包 JetBrains Mono 做代码块字体？建议先不打包，若你看重代码块观感再加（OFL 许可，约 300KB）。
 4. **设置窗尺寸**：建议 `800×400` → **`900×680`**（最小 780×520），左列 188；与 MangoX 的 920×780 接近但不照搬。
@@ -540,3 +540,28 @@ struct MetricEvent: Codable, Sendable {
 - 门禁：step1 PASS 348 cases、step2 PASS warnings=0（`GATE GREEN`）。
 
 **未做 / 遗留（P6.1e）**：对比度数值复核与 §7.1 守卫脚本固化；全界面浅 / 深截图存档；设置页外观三档即时切换复核；`MANGOY_THEME_SHOWCASE`（可选）；hover / 拖拽手测记录。
+
+### P6.1e 走查收口（2026-12-15）
+
+**对比度复核与 token 微调**
+- 新增 `scripts/theme_guard.py`（§7.1 守卫脚本固化）：扫描硬编码颜色 / 材质 / 系统强调色、字号白名单，并解析 `MangoTheme.swift` 的浅 / 深 `adaptive` 色对核算对比度。当前结果：`THEME GUARD PASS`（硬编码 0 处、zoom 白名单 8 处、浅 / 深各 40 个 token 配对全过）。
+- 复核发现并修正两处：
+  - 浅色 `accentAction` `#3964FE` 当小号文字落 `accentSoft`（选中页签 / `[n]` 胶囊）只有 4.10:1、落 `bgBase` 4.43:1 → 压深为 `#3056F5`（白字 5.56:1、on `accentSoft` 4.80:1、on `bgBase` 5.20:1）；§3.2 表已同步。
+  - 浅色块 tint `sandAccent` `#B08A45` 对 sand 面 2.84:1 → 调为 `#A98240`（3.14:1），块装饰色条全部 ≥3:1。
+- 其余复核结果（均达标）：正文 / 次级 / 三级文字在 8 个底上浅色最低 4.63、深色最低 4.76；`textMuted` 浅 3.08–3.56 / 深 3.34–4.24（仅非正文）；`accent` 浅 3.74–4.33 / 深 4.94–6.27（图标 / 非正文）；`onAccent` on `accentAction` 浅 5.56 / 深 6.27；语义色 on `surface` 浅 5.02–5.41 / 深 6.51–9.36，在 12% soft 底上浅 4.29–4.59 / 深 5.44–7.45；`codeText` on `codeSurface` 13.5。
+
+**最小窗与走查口子**
+- `RootView.swift` 新增 DEBUG 口子 `MANGOY_WINDOW_SIZE=1100x720`（把主窗内容尺寸设成指定值，仅走查用）。
+- 实测 1100×720 内容（窗口 1100×758）：左栏 244、画布、右栏 304 三栏与标题 / 模式切换 / 输入条均完整不裁切；画布内容超出部分可平移，属画布行为。
+
+**截图存档**
+- `/tmp/mangoy-p61e-shots/`（23 张 JPG，2.3MB；窗口 1285×809 主窗与 900×708 设置窗裁剪）：
+  - 浅色：`light-main`、`light-search`、`light-graph`、`light-ask-answered`、`light-ask-refused`、`light-settings-{general,model,rag,data,service,about}`、`light-min-1100x720`。
+  - 深色：`dark-main`、`dark-search`、`dark-graph`、`dark-ask-answered`、`dark-ask-refused`、`dark-settings-{general,model,rag,data,service,about}`。
+- 深色用 `defaults write moofs.mangoy ui.appearance dark` 切换，结束后已删除恢复；提问回答 / 拒答用本地假 DeepSeek 服务 + `MANGOY_FAKE_KEY` + `MANGOY_API_BASE` 实跑。
+
+**§7.1 / §7.2 核对**
+- §7.1 视觉静态项：#2 硬编码守卫通过（`theme_guard.py`）；#3 字号集合仅 {9,10,11,12} 且全为 `BlockCardView` zoom 派生的白名单；#4 对比度表全部达标并已复核；#1 门禁 348 cases 绿、warnings=0。
+- §7.2 视觉手测项：1（浅 / 深 / 跟随系统三档的**即时切换点击**）、2（左栏悬停 / 搜索 / 归档 / chip 点击）、3（拖拽 / 平移 / 缩放 / 框选 / 连线 / 缩放条 / 标题双击）、4（输入条聚焦环 / chip / 发送停止）、5（搜索键盘上下 / 点引用跳回）、6（图谱拖拽 / 建边删边 / 筛选点击）的**鼠标点击交互**仍需人工点验；静态布局与浅 / 深可读性已通过截图归档核对。
+
+**未做 / 遗留**：`MANGOY_THEME_SHOWCASE`（设计标注可选，未加）；§7.2 的鼠标交互人工点验；P6.2 性能、P6.3 快捷键 / 空态 / 指标。

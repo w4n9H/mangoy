@@ -87,6 +87,19 @@ struct RootView: View {
         }
         .task {
             #if DEBUG
+            // P6.1e 走查口子：`MANGOY_WINDOW_SIZE=1100x720` 把主窗设成指定内容尺寸（验最小窗不裁切）
+            if let raw = ProcessInfo.processInfo.environment["MANGOY_WINDOW_SIZE"] {
+                let parts = raw.lowercased().split(separator: "x").compactMap { Double($0) }
+                if parts.count == 2 {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    if let w = NSApp.windows.first(where: {
+                        $0.isVisible && $0.frame.height > 300
+                            && !($0.identifier?.rawValue.contains("Settings") ?? false)
+                    }) {
+                        w.setContentSize(NSSize(width: parts[0], height: parts[1]))
+                    }
+                }
+            }
             // P4.4 走查口子：`MANGOY_MODE=graph` 启动即进图谱面（`MANGOY_GRAPH_SELECT=1` 再选中第一个节点）
             if let raw = ProcessInfo.processInfo.environment["MANGOY_MODE"],
                let next = WorkspaceMode(rawValue: raw) {

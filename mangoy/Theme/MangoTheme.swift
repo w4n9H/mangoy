@@ -60,8 +60,8 @@ enum MangoTheme {
 
     /// 鲸蓝：图标 / 选中描边 / 链接 / 品牌标识
     static let accent = adaptive(light: 0x4D6BFE, dark: 0x6D8BFF)
-    /// 主操作填充 / 小号链接文字（浅色白字 4.74:1；深色配 `onAccent` 深字 6.27:1）
-    static let accentAction = adaptive(light: 0x3964FE, dark: 0x6D8BFF)
+    /// 主操作填充 / 小号链接文字（浅色白字 5.56:1、on accentSoft 4.80:1；深色配 `onAccent` 深字 6.27:1）
+    static let accentAction = adaptive(light: 0x3056F5, dark: 0x6D8BFF)
     /// 胶囊选中底 / 徽标底 / 淡蓝气泡
     static let accentSoft = adaptive(light: 0xE9EEFF, dark: 0x1B2440)
     static let onAccent = adaptive(light: 0xFFFFFF, dark: 0x0B0D14)
@@ -94,7 +94,7 @@ enum MangoTheme {
 
         static let sandSurface = adaptive(light: 0xF7F1E6, dark: 0x2A261D)
         static let sandBorder = adaptive(light: 0xE4D8C2, dark: 0x423A29)
-        static let sandAccent = adaptive(light: 0xB08A45, dark: 0xD8B36A)
+        static let sandAccent = adaptive(light: 0xA98240, dark: 0xD8B36A)
 
         static let sageSurface = adaptive(light: 0xEDF3EC, dark: 0x1C2A24)
         static let sageBorder = adaptive(light: 0xD2DFD1, dark: 0x2E4238)
