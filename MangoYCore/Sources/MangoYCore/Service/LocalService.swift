@@ -664,10 +664,19 @@ struct ServiceHit: Hashable, Sendable {
     let block: BlockID
     let blockTitle: String?
     let snippet: String
-    let score: Double
+    /// 对外可观测分值：1–10 的正整数（本次命中内按 bm25 相对强度归一，最佳命中 10）
+    let score: Int
 }
 
 enum ServiceSearch {
+    /// bm25 原始分值数量级很小且随查询长度漂移，不适合直接对外展示。
+    /// 归一为 1–10 的正整数：本次命中里最强的一条给 10，其余按原始分比例缩放并夹在 1...10；无原始分时给 1。
+    static func observableScore(raw: Double, maxRaw: Double) -> Int {
+        guard maxRaw > 0, raw > 0 else { return 1 }
+        let scaled = (raw / maxRaw * 10).rounded()
+        return min(10, max(1, Int(scaled)))
+    }
+
     @MainActor
     static func run(query: String, allowedCanvasIDs: Set<CanvasID>?, limit: Int,
                     in store: CanvasStore) -> [ServiceHit] {
@@ -692,8 +701,10 @@ enum ServiceSearch {
             rows = (try? projection.serviceSearchBlocks(match: expression, allowedCanvasIDs: allowedCanvasIDs, limit: limit)) ?? []
         }
 
-        var hits: [ServiceHit] = []
-        hits.reserveCapacity(rows.count)
+        // 先留原始分，整批算完再按相对强度归一成 1–10（不边算边给分，避免排在前面的反而吃亏）
+        var pending: [(canvas: CanvasID, canvasTitle: String, block: BlockID, blockTitle: String?,
+                       snippet: String, raw: Double)] = []
+        pending.reserveCapacity(rows.count)
         for row in rows {
             guard let blockRaw = row.first?.stringValue, let blockUUID = UUID(uuidString: blockRaw),
                   let canvasRaw = row.count > 1 ? row[1].stringValue : nil,
@@ -706,17 +717,22 @@ enum ServiceSearch {
             guard store.block(blockID) != nil else { continue }
             let range = SearchRows.firstRange(in: body, terms: terms)
             let rawRank = isLike ? -1.0 : (row.count > 4 ? (row[4].doubleValue ?? 0) : 0)
-            let score = (max(0, -rawRank) * 100).rounded() / 100
-            hits.append(ServiceHit(
-                canvas: canvasID,
-                canvasTitle: canvas.title,
-                block: blockID,
-                blockTitle: (title?.isEmpty ?? true) ? nil : title,
-                snippet: Retriever.snippet(body: body, range: range),
-                score: score
-            ))
+            pending.append((canvasID, canvas.title, blockID,
+                            (title?.isEmpty ?? true) ? nil : title,
+                            Retriever.snippet(body: body, range: range),
+                            max(0, -rawRank)))
         }
-        return hits
+        let maxRaw = pending.map(\.raw).max() ?? 0
+        return pending.map { item in
+            ServiceHit(
+                canvas: item.canvas,
+                canvasTitle: item.canvasTitle,
+                block: item.block,
+                blockTitle: item.blockTitle,
+                snippet: item.snippet,
+                score: observableScore(raw: item.raw, maxRaw: maxRaw)
+            )
+        }
     }
 }
 

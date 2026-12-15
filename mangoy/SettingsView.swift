@@ -39,6 +39,7 @@ struct SettingsView: View {
                     case .model: AgentSettingsPage()
                     case .rag: RAGSettingsPage()
                     case .data: DataSettingsPage()
+                    case .service: ServiceSettingsPage()
                     case .about: AboutSettingsPage()
                     }
                 }
@@ -63,7 +64,7 @@ struct SettingsView: View {
 // MARK: - 分类
 
 enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
-    case general, model, rag, data, about
+    case general, model, rag, data, service, about
 
     var id: String { rawValue }
 
@@ -85,6 +86,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .model: "cpu"
         case .rag: "text.magnifyingglass"
         case .data: "externaldrive"
+        case .service: "lock.shield"
         case .about: "info.circle"
         }
     }
@@ -95,6 +97,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .model: "模型"
         case .rag: "库内问答"
         case .data: "数据"
+        case .service: "开放服务"
         case .about: "关于"
         }
     }

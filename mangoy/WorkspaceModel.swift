@@ -63,6 +63,8 @@ final class WorkspaceModel: ObservableObject {
     /// 库内问答设置（与设置页共用同一个实例）
     let ragSettings: RAGSettingsModel
     private let ragCoordinator: RAGCoordinator
+    /// P5.2 开放服务（设置页与退出停止共用同一个实例）
+    let serviceController: LocalServiceController
     /// 搜索面页签：搜索 / 提问（各自保留输入）
     @Published var searchTab: SearchTab = .search
     @Published var askQuestion = ""
@@ -91,8 +93,10 @@ final class WorkspaceModel: ObservableObject {
     @Published var libraryTag: TagID?
     init(store: CanvasStore = CanvasStore()) {
         self.store = store
-        self.ragSettings = RAGSettingsModel()
+        let rag = RAGSettingsModel()
+        self.ragSettings = rag
         self.ragCoordinator = RAGCoordinator()
+        self.serviceController = LocalServiceController(store: store, ragSettings: rag)
         // PRD 03：默认进入最近编辑的画布，而不是空白首页。
         self.selectedCanvas = store.canvases().first?.id
         #if DEBUG

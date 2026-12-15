@@ -392,7 +392,16 @@ final class ServiceTests: XCTestCase {
         XCTAssertNotNil((first["canvas"] as? [String: Any])?["title"] as? String)
         XCTAssertNotNil(first["block"] as? [String: Any])
         XCTAssertNotNil(first["snippet"] as? String)
-        XCTAssertNotNil(first["score"] as? NSNumber)
+        // score 是 1–10 的可观测正整数，且命中按分数不增排序
+        let scores = hits.compactMap { ($0["score"] as? NSNumber)?.intValue }
+        XCTAssertEqual(scores.count, hits.count)
+        for hit in hits {
+            let number = try XCTUnwrap(hit["score"] as? NSNumber)
+            XCTAssertEqual(number.doubleValue, number.doubleValue.rounded(), "score 应为整数")
+            XCTAssertTrue((1...10).contains(number.intValue), "score 应为 1–10 的正整数")
+        }
+        XCTAssertEqual(scores, scores.sorted(by: >), "命中应按 score 不增排序")
+        XCTAssertEqual(scores.first, 10, "最佳命中给 10")
         let allBlockIDs = Set(hits.compactMap { ($0["block"] as? [String: Any])?["id"] as? String })
         let c1BlockID = try XCTUnwrap(rig.store.blocks(in: c1).first).id.raw.uuidString
         XCTAssertTrue(allBlockIDs.contains(c1BlockID))
@@ -428,6 +437,38 @@ final class ServiceTests: XCTestCase {
         ))
         XCTAssertEqual(huge.status, 413)
         XCTAssertEqual(errorCode(huge), "payload_too_large")
+    }
+
+    // MARK: - #25 /v1/search score 可观测（1–10 正整数，按本次命中内相对强度）
+
+    func testSearchScoreIsObservablePositiveInteger() async throws {
+        let rig = try makeRig()
+        defer { try? FileManager.default.removeItem(at: rig.root) }
+        _ = try addCanvas(rig, title: "弱命中", text: "证据回链是基本原则")
+        _ = try addCanvas(rig, title: "强命中", text: """
+        证据回链是基本原则。证据回链要求可核对，证据回链也要可追溯。
+        每次写结论都要给出证据回链，方便读者核对。
+        """)
+        try prepare(rig)
+
+        let token = ServiceToken(value: "tok-score", issuedAt: TestRig.t0)
+        let service = makeService(rig, token: token)
+        let response = await service.handle(request("POST", "/v1/search", token: token.value,
+                                                   body: ["query": "证据回链", "limit": 20]))
+        XCTAssertEqual(response.status, 200)
+        let hits = (json(response)["hits"] as? [[String: Any]]) ?? []
+        XCTAssertEqual(hits.count, 2)
+        let scores: [Int] = hits.compactMap { hit in
+            guard let number = hit["score"] as? NSNumber else { return nil }
+            XCTAssertEqual(number.doubleValue, number.doubleValue.rounded(), "score 必须是整数")
+            return number.intValue
+        }
+        XCTAssertEqual(scores.count, hits.count)
+        XCTAssertTrue(scores.allSatisfy { (1...10).contains($0) }, "score 必须是 1–10 的正整数")
+        XCTAssertEqual(scores, scores.sorted(by: >), "命中按 score 不增排序")
+        XCTAssertEqual(scores.first, 10, "最相关的命中给 10")
+        XCTAssertLessThan(scores.last ?? 10, 10, "弱命中应低于 10")
+        XCTAssertGreaterThanOrEqual(scores.last ?? 0, 1, "最低也为 1")
     }
 
     // MARK: - #25 /v1/ask 形状、拒答与忽略覆盖字段

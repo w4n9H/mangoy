@@ -151,6 +151,20 @@ struct RootView: View {
                     model.submitAsk()
                 }
             }
+            // P5.2b 走查口子：`MANGOY_SERVICE_AUTO_ON=1` 启动后自动开启本地服务（配合 curl 手测）；
+            // `MANGOY_SERVICE_AUTO_OFF_MS=<ms>` 过一阵自动关闭（验关闭后连接被拒）
+            if ProcessInfo.processInfo.environment["MANGOY_SERVICE_AUTO_ON"] == "1" {
+                if !Walkthrough.claim("service-on") {
+                    try? await Task.sleep(for: .milliseconds(900))
+                    model.serviceController.turnOn()
+                }
+            }
+            if let ms = ProcessInfo.processInfo.environment["MANGOY_SERVICE_AUTO_OFF_MS"].flatMap(Int.init) {
+                if !Walkthrough.claim("service-off") {
+                    try? await Task.sleep(for: .milliseconds(ms))
+                    model.serviceController.turnOff()
+                }
+            }
             // P5.1b 走查口子：`MANGOY_SETTINGS_CATEGORY=rag` 启动后自动打开设置窗（配合上面的分类初值）
             if let category = ProcessInfo.processInfo.environment["MANGOY_SETTINGS_CATEGORY"], !category.isEmpty {
                 let seen = Walkthrough.claim("settings:" + category)

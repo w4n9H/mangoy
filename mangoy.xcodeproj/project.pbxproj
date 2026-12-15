@@ -28,6 +28,8 @@
 		A10000000000000000000061 /* RAGCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000060 /* RAGCoordinator.swift */; };
 		A10000000000000000000063 /* AskResultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000062 /* AskResultView.swift */; };
 		A10000000000000000000065 /* RAGSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000064 /* RAGSettingsPage.swift */; };
+		A10000000000000000000067 /* LocalServiceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000066 /* LocalServiceController.swift */; };
+		A10000000000000000000069 /* ServiceSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000068 /* ServiceSettingsPage.swift */; };
 		A10000000000000000000022 /* MangoYCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000021 /* MangoYCore */; };
 /* End PBXBuildFile section */
 
@@ -53,6 +55,8 @@
 		A10000000000000000000060 /* RAGCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RAGCoordinator.swift; sourceTree = "<group>"; };
 		A10000000000000000000062 /* AskResultView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskResultView.swift; sourceTree = "<group>"; };
 		A10000000000000000000064 /* RAGSettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RAGSettingsPage.swift; sourceTree = "<group>"; };
+		A10000000000000000000066 /* LocalServiceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalServiceController.swift; sourceTree = "<group>"; };
+		A10000000000000000000068 /* ServiceSettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceSettingsPage.swift; sourceTree = "<group>"; };
 		A10000000000000000000008 /* mangoy.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = mangoy.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -108,6 +112,8 @@
 				A10000000000000000000060 /* RAGCoordinator.swift */,
 				A10000000000000000000062 /* AskResultView.swift */,
 				A10000000000000000000064 /* RAGSettingsPage.swift */,
+				A10000000000000000000066 /* LocalServiceController.swift */,
+				A10000000000000000000068 /* ServiceSettingsPage.swift */,
 			);
 			path = mangoy;
 			sourceTree = "<group>";
@@ -209,6 +215,8 @@
 				A10000000000000000000061 /* RAGCoordinator.swift in Sources */,
 				A10000000000000000000063 /* AskResultView.swift in Sources */,
 				A10000000000000000000065 /* RAGSettingsPage.swift in Sources */,
+				A10000000000000000000067 /* LocalServiceController.swift in Sources */,
+				A10000000000000000000069 /* ServiceSettingsPage.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
