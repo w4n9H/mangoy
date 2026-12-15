@@ -33,7 +33,7 @@ struct RootView: View {
                     SearchPane()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .graph:
-                    GraphPlaceholderPane()
+                    GraphPane()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -74,9 +74,24 @@ struct RootView: View {
         }
         // P4 §6：画布改了（含撤销/重做）→ 搜索面结果跟着刷新（游标不跳回顶部）
         .onChange(of: model.revision) { _, _ in
-            model.searchDidChangeRevision()
+            model.didChangeRevision()
         }
         .task {
+            // P4.4 走查口子：`MANGOY_MODE=graph` 启动即进图谱面（`MANGOY_GRAPH_SELECT=1` 再选中第一个节点）
+            if let raw = ProcessInfo.processInfo.environment["MANGOY_MODE"],
+               let next = WorkspaceMode(rawValue: raw) {
+                let seen = Walkthrough.claim("mode:" + raw)
+                if !seen {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    model.setMode(next)
+                    if next == .graph, ProcessInfo.processInfo.environment["MANGOY_GRAPH_SELECT"] == "1" {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        if let first = model.graphSnapshot.nodes.first {
+                            model.selectGraphNode(first.canvas)
+                        }
+                    }
+                }
+            }
             // P2.4 走查口子：`MANGOY_FAKE_DRAFT=1` 时用手写 draft 铺一张画布（不联网）
             if FakeDraft.isEnabled {
                 try? await Task.sleep(for: .milliseconds(300))
@@ -200,25 +215,5 @@ struct RootView: View {
         .buttonStyle(.plain)
         .help(model.inspectorVisible ? "收起右栏（⌥⌘I）" : "展开右栏（⌥⌘I）")
         .padding(10)
-    }
-}
-
-/// P4.4 之前图谱面只占位：先让一级切换和搜索面成立，别把入口藏起来。
-private struct GraphPlaceholderPane: View {
-    @EnvironmentObject private var model: WorkspaceModel
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "circle.dashed")
-                .font(.system(size: 22))
-                .foregroundStyle(.tertiary)
-            Text("图谱在 P4.4 到来")
-                .font(.system(size: 13, weight: .medium))
-            Text("当前 \(model.store.canvases().count) 张画布 · 标签与画布关联下一步接上")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .textBackgroundColor))
     }
 }

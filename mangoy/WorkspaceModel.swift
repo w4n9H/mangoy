@@ -57,6 +57,23 @@ final class WorkspaceModel: ObservableObject {
     @Published var searchFocusToken = 0
     private var searchDebounce: Task<Void, Never>?
     private var pendingJump: BlockID?
+
+    // MARK: - P4 §5 图谱面状态（不落盘）
+
+    @Published var graphTag: TagID?
+    @Published var graphQuery = ""
+    @Published var graphSelected: CanvasID?
+    @Published var graphSelectedEdge: GraphEdge?
+    @Published private(set) var graphSnapshot = GraphSnapshot(nodes: [], edges: [])
+    /// 用户拖过的节点（只在内存，不落盘）
+    @Published var graphPinned: [CanvasID: CGPoint] = [:]
+    @Published private(set) var graphPositions: [CanvasID: CGPoint] = [:]
+    @Published var graphZoom: CGFloat = 1
+    @Published var graphPan: CGSize = .zero
+    @Published var graphViewport: CGSize = .zero
+    @Published var graphNeedsInitialFit = true
+    /// 左栏标签段筛选（纯 UI 态，不写事件）
+    @Published var libraryTag: TagID?
     init(store: CanvasStore = CanvasStore()) {
         self.store = store
         // PRD 03：默认进入最近编辑的画布，而不是空白首页。
@@ -356,10 +373,15 @@ final class WorkspaceModel: ObservableObject {
     func setMode(_ next: WorkspaceMode) {
         guard mode != next else { return }
         mode = next
-        if next == .search {
+        switch next {
+        case .search:
             searchStatus = store.prepareSearch()
             refreshSearch(resetCursor: true)
             searchFocusToken += 1
+        case .graph:
+            refreshGraph(resetFit: true)
+        case .canvas:
+            break
         }
     }
 
@@ -413,6 +435,12 @@ final class WorkspaceModel: ObservableObject {
         if mode == .search { refreshSearch(resetCursor: false) }
     }
 
+    /// 画布内容变了（含撤销/重做/删画布/改标签/改关联）：当前只读面跟着刷新
+    func didChangeRevision() {
+        if mode == .search { refreshSearch(resetCursor: false) }
+        if mode == .graph { refreshGraph() }
+    }
+
     func moveSearchCursor(_ delta: Int) {
         guard !searchHits.isEmpty else { return }
         let count = searchHits.count
@@ -436,13 +464,113 @@ final class WorkspaceModel: ObservableObject {
 
     /// 搜索面标签 chips：只列当前范围里有画布在用的标签
     func searchTagOptions() -> [(tag: Tag, count: Int)] {
+        tagOptions(includeArchived: searchIncludeArchived)
+    }
+
+    /// 标签清单 + 使用它的画布数（搜索/图谱/左栏共用同一口径）
+    func tagOptions(includeArchived: Bool = false) -> [(tag: Tag, count: Int)] {
         var counts: [TagID: Int] = [:]
-        for canvas in store.canvases(includingArchived: searchIncludeArchived) {
+        for canvas in store.canvases(includingArchived: includeArchived) {
             for tag in store.tags(of: canvas.id) { counts[tag.id, default: 0] += 1 }
         }
         return counts.compactMap { id, count in
             store.state.tags[id].map { ($0, count) }
         }.sorted { $0.0.name < $1.0.name }
+    }
+
+    // MARK: - P4 §5 图谱面
+
+    var currentGraphScope: GraphScope {
+        GraphScope(tag: graphTag, archived: false, titleQuery: graphQuery)
+    }
+
+    /// 重算快照 + 布局。`resetFit`：过滤范围/重新排布后让视口重新适应一次。
+    func refreshGraph(resetFit: Bool = false) {
+        let snapshot = CanvasGraph.snapshot(store: store, scope: currentGraphScope)
+        graphSnapshot = snapshot
+        let known = Set(store.canvases(includingArchived: true).map(\.id))
+        graphPinned = graphPinned.filter { known.contains($0.key) }
+        graphPositions = CanvasGraph.layout(snapshot, pinned: graphPinned)
+        let visible = Set(snapshot.nodes.map(\.canvas))
+        if let selected = graphSelected, !visible.contains(selected) {
+            graphSelected = nil
+        }
+        if let selected = graphSelectedEdge, !snapshot.edges.contains(selected) {
+            graphSelectedEdge = snapshot.edges.first { $0.id == selected.id }
+        }
+        if resetFit { graphNeedsInitialFit = true }
+    }
+
+    func toggleGraphTag(_ id: TagID) {
+        graphTag = (graphTag == id) ? nil : id
+        refreshGraph(resetFit: true)
+    }
+
+    func setGraphQuery(_ text: String) {
+        guard graphQuery != text else { return }
+        graphQuery = text
+        refreshGraph(resetFit: true)
+    }
+
+    func selectGraphNode(_ canvas: CanvasID?) {
+        graphSelected = canvas
+        graphSelectedEdge = nil
+    }
+
+    func selectGraphEdge(_ edge: GraphEdge?) {
+        graphSelectedEdge = edge
+        if edge != nil { graphSelected = nil }
+    }
+
+    func pinGraphNode(_ canvas: CanvasID, at point: CGPoint) {
+        graphPinned[canvas] = point
+        refreshGraph()
+    }
+
+    func resetGraphLayout() {
+        graphPinned = [:]
+        refreshGraph(resetFit: true)
+    }
+
+    /// 摘要卡「打开这张画布 →」/ 双击节点：切回画布面并适应内容一次
+    func openFromGraph(_ canvas: CanvasID) {
+        if selectedCanvas != canvas {
+            open(canvas)
+        } else {
+            selection = []
+            editingBlock = nil
+            pan = .zero
+            zoom = 1
+        }
+        needsInitialFit = true
+        mode = .canvas
+    }
+
+    func linkCanvases(from: CanvasID, to: CanvasID, label: RelationLabel, bidirectional: Bool) {
+        guard apply(.linkCanvases(from: from, to: to, label: label, bidirectional: bidirectional)) != nil else { return }
+        refreshGraph()
+    }
+
+    func unlinkCanvases(_ id: CanvasLinkID) {
+        guard apply(.unlinkCanvases(id)) != nil else { return }
+        if case .explicit(let link) = graphSelectedEdge?.kind, link.id == id {
+            graphSelectedEdge = nil
+        }
+        refreshGraph()
+    }
+
+    /// 图谱面按 Delete：只删选中的显式关联（共享标签是派生的，不能删）
+    func deleteGraphSelection() {
+        guard let edge = graphSelectedEdge else { return }
+        if case .explicit(let link) = edge.kind {
+            unlinkCanvases(link.id)
+        }
+    }
+
+    func graphLinkCount(for canvas: CanvasID) -> Int {
+        graphSnapshot.edges.filter {
+            $0.isExplicit && ($0.from == canvas || $0.to == canvas)
+        }.count
     }
 
     var indexedBlockCount: Int { store.state.blocks.count }

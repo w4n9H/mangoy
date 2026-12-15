@@ -41,6 +41,34 @@ struct LibraryPane: View {
             .padding(.horizontal, 10)
             .padding(.bottom, 6)
 
+            // P4 §7：标签段（纯 UI 筛选，不写事件）
+            let tagOptions = model.tagOptions()
+            if !tagOptions.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text("标签")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        if model.libraryTag != nil {
+                            Button("全部") { model.libraryTag = nil }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 10))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 4) {
+                            ForEach(tagOptions, id: \.tag.id) { option in
+                                libraryTagChip(option.tag, count: option.count)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 6)
+            }
+
             Divider()
 
             ScrollView {
@@ -148,12 +176,33 @@ struct LibraryPane: View {
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.1)))
     }
 
+    private func libraryTagChip(_ tag: Tag, count: Int) -> some View {
+        let selected = model.libraryTag == tag.id
+        return Button {
+            model.libraryTag = selected ? nil : tag.id
+        } label: {
+            Text("\(tag.name) \(count)")
+                .font(.system(size: 10, weight: selected ? .medium : .regular))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule().fill(selected ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.1))
+                )
+                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .help(selected ? "点击取消标签筛选" : "只显示带这个标签的画布")
+    }
+
     /// 命中范围：画布标题 + 标签名（块内容的全文检索要等 P4 的 FTS5）。
     private var visibleCanvases: [CanvasModel] {
         let keyword = search.trimmingCharacters(in: .whitespaces)
         return model.store.canvases(includingArchived: true)
             .filter { showArchived ? $0.archived : !$0.archived }
             .filter { canvas in
+                if let tag = model.libraryTag, !model.store.tags(of: canvas.id).contains(where: { $0.id == tag }) {
+                    return false
+                }
                 guard !keyword.isEmpty else { return true }
                 if canvas.title.localizedCaseInsensitiveContains(keyword) { return true }
                 return model.store.tags(of: canvas.id).contains {

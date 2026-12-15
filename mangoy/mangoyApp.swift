@@ -15,6 +15,7 @@ struct MangoYApp: App {
         // P3 §6.1：UI 起来之前把上次异常退出没收尾的轮次收口（撤回未定稿轮 + 合成 finish）
         AgentRecovery.recover(store: store, traceStore: AgentTraceStore())
         DebugSeed.seedIfNeeded(store)
+        DebugSeed.seedGraphDemoIfNeeded(store)
         return WorkspaceModel(store: store)
     }()
 
@@ -152,5 +153,51 @@ enum DebugSeed {
             _ = try? store.apply(.addRelation(from: blocks[1].id, to: blocks[3].id, label: .cites, bidirectional: true))
             _ = try? store.apply(.setCanvasTags(canvas, ["知识管理", "方法论"]))
         }
+    }
+
+    /// P4.4 走查口子：`MANGOY_GRAPH_DEMO=1` 时造 20 张画布、8 个标签、若干显式关联，
+    /// 用来手测图谱 20 节点可读性（只在空库上铺一次）
+    @MainActor
+    static func seedGraphDemoIfNeeded(_ store: CanvasStore) {
+        guard ProcessInfo.processInfo.environment["MANGOY_GRAPH_DEMO"] == "1" else { return }
+        guard store.canvases(includingArchived: true).isEmpty else { return }
+        let tags = ["方法论", "知识管理", "设计", "研究", "产品", "写作", "阅读", "系统"]
+        var ids: [CanvasID] = []
+        for index in 0..<20 {
+            guard let created = try? store.apply(
+                .createCanvas(title: "画布 \(index + 1)", size: Size(CanvasDefaults.size))
+            ), let raw = created.newID else { continue }
+            let id = CanvasID(raw: raw)
+            ids.append(id)
+            let first = tags[index % tags.count]
+            let second = tags[(index + 3) % tags.count]
+            _ = try? store.apply(.setCanvasTags(id, [first, second]))
+            if index < 12 {
+                _ = try? store.apply(
+                    .addBlock(
+                        canvas: id,
+                        kind: .text,
+                        frame: Frame(x: 200, y: 200, width: 320, height: 120),
+                        title: "要点",
+                        text: "画布 \(index + 1) 的内容",
+                        source: nil
+                    )
+                )
+            }
+        }
+        let labels: [RelationLabel] = [.supports, .cites, .contrasts, .extends]
+        for index in stride(from: 0, to: 15, by: 2) {
+            guard index + 1 < ids.count else { break }
+            _ = try? store.apply(
+                .linkCanvases(
+                    from: ids[index],
+                    to: ids[index + 1],
+                    label: labels[(index / 2) % labels.count],
+                    bidirectional: index % 4 == 0
+                )
+            )
+        }
+        _ = try? store.apply(.linkCanvases(from: ids[0], to: ids[5], label: .supports, bidirectional: true))
+        _ = try? store.apply(.linkCanvases(from: ids[3], to: ids[9], label: .cites, bidirectional: false))
     }
 }
