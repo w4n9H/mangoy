@@ -36,6 +36,7 @@
 		A10000000000000000000077 /* PerfProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000078 /* PerfProbe.swift */; };
 		A10000000000000000000079 /* ShortcutCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007A /* ShortcutCatalog.swift */; };
 		A10000000000000000000022 /* MangoYCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000021 /* MangoYCore */; };
+		A1000000000000000000007B /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007C /* AppIcon.icns */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -68,6 +69,7 @@
 		A10000000000000000000078 /* PerfProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerfProbe.swift; sourceTree = "<group>"; };
 		A1000000000000000000007A /* ShortcutCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutCatalog.swift; sourceTree = "<group>"; };
 		A10000000000000000000008 /* mangoy.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = mangoy.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1000000000000000000007C /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -127,8 +129,17 @@
 				A10000000000000000000078 /* PerfProbe.swift */,
 				A1000000000000000000007A /* ShortcutCatalog.swift */,
 				A10000000000000000000076 /* Theme */,
+				A1000000000000000000007D /* Resources */,
 			);
 			path = mangoy;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000007D /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				A1000000000000000000007C /* AppIcon.icns */,
+			);
+			path = Resources;
 			sourceTree = "<group>";
 		};
 		A10000000000000000000076 /* Theme */ = {
@@ -207,6 +218,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1000000000000000000007B /* AppIcon.icns in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -306,6 +318,7 @@
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = mangoy/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
@@ -313,7 +326,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = moofs.mangoy;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -332,6 +345,7 @@
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = mangoy/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
@@ -339,7 +353,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = moofs.mangoy;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

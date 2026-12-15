@@ -1,0 +1,280 @@
+name: Release
+
+# 推 tag → 门禁（Core 单测 + Debug 构建）→ xcodebuild 编出**未签名** Release .app
+# → 断言架构 / bundle id / 版本 / 图标 → 打 zip → 发 GitHub Release。
+# 手动 workflow_dispatch 只跑门禁与构建，不发版（填了 version 才校验版本一致性）。
+#
+# 产物故意未签名：GitHub macOS runner 拿不到 Apple 开发者证书。构建显式关签名后
+# 再剥掉 Xcode 可能附带的 ad-hoc 签名，让用户本地的 ad-hoc 重签成为该 bundle
+# 的第一次签名（详见 README 下载与本地签名一节）。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '要校验的版本号, 如 0.1.0。留空 = 只跑门禁, 不校验版本, 不发 Release'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PROJECT: mangoy.xcodeproj
+  TARGET: mangoy
+
+jobs:
+  build:
+    name: build (arm64)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      # runner 架构标签语义会漂；一旦漂了产物名会标错架构，只有下载者会发现。
+      - name: 核对 runner 架构
+        run: |
+          set -euo pipefail
+          actual="$(uname -m)"
+          echo "uname -m=$actual 期望=arm64"
+          [[ "$actual" == "arm64" ]] || { echo "::error::runner 架构不是 arm64 ($actual)"; exit 1; }
+
+      # 版本号: tag push 取 tag 里的号; 手动触发取输入 (可空)。
+      - name: 确定版本号
+        id: ver
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            raw="${{ github.ref_name }}"
+          else
+            raw="${{ inputs.version }}"
+          fi
+          ver="${raw#v}"
+          publish=false
+          if [[ -z "$ver" ]]; then
+            echo "::notice::未提供版本号 —— 跑完整门禁, 跳过版本一致性校验, 不发 Release"
+          elif [[ ! "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::版本号格式不对 (期望 x.y.z): $raw"
+            exit 1
+          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
+            publish=true
+          else
+            echo "::notice::手动触发 + 填了版本号 —— 校验版本一致性, 但不创建 Release"
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+      - name: 版本一致性门禁
+        if: steps.ver.outputs.version != ''
+        run: |
+          set -euo pipefail
+          pbx="$(awk '/MARKETING_VERSION = /{gsub(/[;"]/,""); print $3; exit}' "$PROJECT/project.pbxproj")"
+          want="${{ steps.ver.outputs.version }}"
+          echo "tag 版本    : $want"
+          echo "pbxproj 版本: $pbx"
+          if [[ "$want" != "$pbx" ]]; then
+            echo "::error::版本不一致 —— 先把 $PROJECT 里 MARKETING_VERSION 改成 $want 并提交, 再打 tag"
+            exit 1
+          fi
+
+      # 门禁：scripts/gate.sh = Core swift test + App Debug 构建 (warnings 如实打印)。
+      - name: 门禁
+        run: ./scripts/gate.sh
+
+      # ARCHS 显式钉 arm64（Release 默认会编 universal）；
+      # 关签名覆盖 DEVELOPMENT_TEAM + CODE_SIGN*，实际是否还有 ad-hoc 由下一步剥。
+      - name: 编译 Release (不签名)
+        run: |
+          set -euo pipefail
+          echo "xcodebuild: $(xcodebuild -version | tr '\n' ' ')"
+          dd="$RUNNER_TEMP/DerivedData"
+          xcodebuild \
+            -project "$PROJECT" \
+            -scheme mangoy \
+            -configuration Release \
+            -derivedDataPath "$dd" \
+            -IDEPackageSupportDisableManifestSandbox=YES \
+            ARCHS="arm64" \
+            ONLY_ACTIVE_ARCH=NO \
+            DEVELOPMENT_TEAM="" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          app="$dd/Build/Products/Release/$TARGET.app"
+          [[ -d "$app" ]] || { echo "::error::没找到产物: $app"; exit 1; }
+          mkdir -p dist
+          cp -pR "$app" dist/$TARGET.app
+          ls -lh dist/$TARGET.app/Contents/MacOS/
+
+      - name: 断言产物架构
+        run: |
+          set -euo pipefail
+          got="$(lipo -archs "dist/$TARGET.app/Contents/MacOS/$TARGET")"
+          echo "产物架构: $got 期望: arm64"
+          [[ "$got" == "arm64" ]] || { echo "::error::产物架构不对: '$got'"; exit 1; }
+
+      - name: 剥掉 ad-hoc 签名 + 断言产物身份
+        run: |
+          set -euo pipefail
+          app="dist/$TARGET.app"
+          plist="$app/Contents/Info.plist"
+          if codesign -dv "$app" >/dev/null 2>&1; then
+            echo "  剥签名前: $(codesign -dvv "$app" 2>&1 | grep -E '^(Identifier|Signature|TeamIdentifier)=' | tr '\n' ' ')"
+            codesign --remove-signature "$app"
+          else
+            echo "  xcodebuild 本身就没签 (CODE_SIGNING_ALLOWED=NO 生效了)"
+          fi
+          if codesign -dv "$app" >/dev/null 2>&1; then
+            echo "::error::剥掉签名后仍带签名 —— 产物不能带着陌生身份发出去"
+            exit 1
+          fi
+          echo "  未签名 ✓"
+
+          pb="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null || echo "<读不到>")"
+          [[ "$pb" == "moofs.mangoy" ]] || { echo "::error::CFBundleIdentifier = '$pb', 期望 moofs.mangoy"; exit 1; }
+          echo "  CFBundleIdentifier = $pb ✓"
+
+          icon="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$plist" 2>/dev/null || true)"
+          [[ "$icon" == "AppIcon" ]] || { echo "::error::CFBundleIconFile = '$icon', 期望 AppIcon"; exit 1; }
+          [[ -s "$app/Contents/Resources/AppIcon.icns" ]] || { echo "::error::AppIcon.icns 不在产物 Resources/"; exit 1; }
+          echo "  图标 = AppIcon ✓"
+
+          want_ver="${{ steps.ver.outputs.version }}"
+          if [[ -n "$want_ver" ]]; then
+            got_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist" 2>/dev/null || echo "<读不到>")"
+            [[ "$got_ver" == "$want_ver" ]] || { echo "::error::CFBundleShortVersionString = '$got_ver', tag 是 '$want_ver'"; exit 1; }
+            echo "  CFBundleShortVersionString = $got_ver ✓ (与 tag 一致)"
+          else
+            echo "  (无版本号输入, 跳过版本对账)"
+          fi
+
+      - name: 打包
+        run: |
+          set -euo pipefail
+          ver="${{ steps.ver.outputs.version }}"
+          ver="${ver:-0.0.0-dev}"
+          name="MangoY-$ver-arm64"
+          # ditto 而非 zip: zip 在跨卷解压时会丢 Mach-O 执行位, 症状是下载后双击没反应。
+          ditto -c -k --sequesterRsrc --keepParent "dist/$TARGET.app" "dist/$name.zip"
+          ls -lh dist/
+
+      # 模拟一次「从 Release 下载」：隔离属性 → 交付脚本解包/清属性/重签/校验。
+      - name: 模拟下载者 · 隔离属性 + 重签 + 校验
+        run: |
+          set -euo pipefail
+          ver="${{ steps.ver.outputs.version }}"
+          ver="${ver:-0.0.0-dev}"
+          work="$RUNNER_TEMP/download-sim"
+          rm -rf "$work"; mkdir -p "$work/src" "$work/installed" "$work/zipout"
+          cp -pR "dist/$TARGET.app" "$work/src/MangoY.app"
+          find "$work/src/MangoY.app" -exec /usr/bin/xattr -w \
+            com.apple.quarantine '0083;5f0000;Safari;MangoY-CI-Sim' {} \; 2>/dev/null || true
+          /usr/bin/xattr -p com.apple.quarantine "$work/src/MangoY.app/Contents/MacOS/$TARGET"
+
+          scripts/install-from-release.sh "$work/src/MangoY.app" -o "$work/installed" --no-open --no-launch-check
+          codesign --verify --strict "$work/installed/MangoY.app"
+          if /usr/bin/xattr -p com.apple.quarantine "$work/installed/MangoY.app" >/dev/null 2>&1; then
+            echo "::error::重签后 quarantine 仍在 —— Gatekeeper 一定会拦"; exit 1
+          fi
+          id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$work/installed/MangoY.app/Contents/Info.plist")"
+          [[ "$id" == "moofs.mangoy" ]] || { echo "::error::bundle id 漂了: $id"; exit 1; }
+
+          # zip 分支 + 诱饵 .app：确认脚本认的是刚解出来的那个 bundle，不碰别的 .app
+          mkdir -p "$work/zipout/Decoy.app/Contents/MacOS"
+          printf 'not-a-real-binary' > "$work/zipout/Decoy.app/Contents/MacOS/decoy"
+          cp "dist/MangoY-$ver-arm64.zip" "$work/MangoY.zip"
+          before="$(shasum -a 256 "$work/zipout/Decoy.app/Contents/MacOS/decoy" | awk '{print $1}')"
+          scripts/install-from-release.sh "$work/MangoY.zip" -o "$work/zipout" --no-open --no-launch-check
+          [[ -d "$work/zipout/MangoY.app" ]] || { echo "::error::zip 解出来的不是 MangoY.app"; exit 1; }
+          zid="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$work/zipout/MangoY.app/Contents/Info.plist")"
+          [[ "$zid" == "moofs.mangoy" ]] || { echo "::error::认错了 bundle: $zid"; exit 1; }
+          after="$(shasum -a 256 "$work/zipout/Decoy.app/Contents/MacOS/decoy" | awk '{print $1}')"
+          [[ "$before" == "$after" ]] || { echo "::error::诱饵 app 被动过 —— 定址错了"; exit 1; }
+          echo "  ✓ 安装脚本双分支通过，且没碰诱饵"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-arm64
+          path: dist/*.zip
+          retention-days: 7
+
+  publish:
+    name: publish release
+    needs: [build]
+    runs-on: ubuntu-latest
+    if: github.ref_type == 'tag'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 取回编好的包
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bundle-*
+          path: dist
+          merge-multiple: true
+
+      - name: 组装安装脚本
+        run: |
+          set -euo pipefail
+          ver="${GITHUB_REF_NAME#v}"
+          cp scripts/install-from-release.sh "dist/MangoY-$ver-install.sh"
+          chmod +x "dist/MangoY-$ver-install.sh"
+          ls -lh dist/
+
+      - name: 生成 checksums.txt
+        run: |
+          set -euo pipefail
+          n="$(ls -1 dist/*.zip | wc -l | tr -d ' ')"
+          if [[ "$n" != 1 ]]; then
+            echo "::error::期望 1 个 zip (arm64), 实际 $n 个"; ls -l dist/; exit 1
+          fi
+          ( cd dist && sha256sum *.zip > checksums.txt )
+          cat dist/checksums.txt
+          ( cd dist && sha256sum -c checksums.txt )
+
+      # 正文 = CHANGELOG 对应版本段 + 固定后缀。
+      - name: 生成 Release 正文
+        run: |
+          set -euo pipefail
+          ver="${GITHUB_REF_NAME#v}"
+          section="$RUNNER_TEMP/section.md"
+          awk -v want="$ver" '
+            index($0, "## [" want "]") == 1 { inblock = 1; print; next }
+            inblock && /^## \[/ { exit }
+            inblock { print }
+          ' CHANGELOG.md > "$section"
+          if [[ ! -s "$section" ]]; then
+            echo "::error::CHANGELOG.md 里没有 [$ver] 这一段 —— 补了再打 tag"
+            exit 1
+          fi
+          sed "s|<ver>|$ver|g" .github/release-notes-suffix.md > "$RUNNER_TEMP/suffix.md"
+          if grep -q '<ver>' "$RUNNER_TEMP/suffix.md"; then
+            echo "::error::后缀里有没替换掉的 <ver> 占位符"; exit 1
+          fi
+          { cat "$section"; echo; echo "---"; echo; cat "$RUNNER_TEMP/suffix.md"; } > "$RUNNER_TEMP/notes.md"
+          echo "=== 正文前 25 行 ==="
+          head -25 "$RUNNER_TEMP/notes.md"
+
+      - name: 创建 draft → 传资产 → 发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/notes.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release 已存在 (重跑), 覆盖资产与正文"
+            gh release edit "$TAG" --notes-file "$notes"
+          else
+            gh release create "$TAG" --draft --title "$TAG" --notes-file "$notes"
+          fi
+          gh release upload "$TAG" dist/* --clobber
+          gh release edit "$TAG" --draft=false
+          gh release view "$TAG" --json url,isDraft,assets --jq '{url, isDraft, assets: [.assets[].name]}'

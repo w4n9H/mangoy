@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- App 图标: Resources/AppIcon.icns (scripts/gen-icon.sh 由 icon_work/AppIcon.png 全 10 档生成)。
+	     其余键由 Xcode GENERATE_INFOPLIST_FILE 生成并与本文件合并。 -->
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+</dict>
+</plist>
