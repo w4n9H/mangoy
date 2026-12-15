@@ -282,6 +282,52 @@ public final class Projection {
         try box.transaction { try deleteRows(of: canvas, deleteIncomingLinks: true) }
     }
 
+    /// 整库重建：撤销/重做全局标签变更（重命名/合并影响多张画布的标签引用）时用。
+    /// 普通画布类事件按画布分块重放；全局标签事件统一放最后按时间顺序重放，
+    /// 保证"基础上标签引用 → 全局合并/重命名"的因果顺序不受字典/流顺序影响。
+    public func rebuildAll(
+        _ streams: [CanvasID: [Event]],
+        skipping: [CanvasID: Set<UUID>] = [:]
+    ) throws {
+        try box.transaction {
+            try clearAllRows()
+            let ids = streams.keys.sorted { $0.raw.uuidString < $1.raw.uuidString }
+            var base: [(CanvasID, Event)] = []
+            var global: [(CanvasID, Event)] = []
+            for id in ids {
+                let skip = skipping[id] ?? []
+                for event in streams[id] ?? [] where !skip.contains(event.cs) {
+                    guard !event.op.isBookkeeping else { continue }
+                    if event.op.isGlobalTagOp {
+                        global.append((id, event))
+                    } else {
+                        base.append((id, event))
+                    }
+                }
+            }
+            global.sort { lhs, rhs in
+                if lhs.1.ts != rhs.1.ts { return lhs.1.ts < rhs.1.ts }
+                let l = lhs.0.raw.uuidString, r = rhs.0.raw.uuidString
+                if l != r { return l < r }
+                return lhs.1.seq < rhs.1.seq
+            }
+            for (id, event) in base { try upsert(event, canvas: id) }
+            for (id, event) in global { try upsert(event, canvas: id) }
+            for id in ids {
+                try updateLastSeq(id, streams[id]?.last?.seq ?? 0)
+            }
+        }
+    }
+
+    private func clearAllRows() throws {
+        for table in ["canvas_links", "canvas_tags", "tags", "relations", "blocks", "sources", "canvases"] {
+            try box.run("DELETE FROM \(table);")
+        }
+        if searchAvailable, (try? hasFTSTable()) == true {
+            try box.run("DELETE FROM blocks_fts;")
+        }
+    }
+
     private func updateLastSeq(_ canvas: CanvasID, _ seq: Int) throws {
         try box.run(
             "UPDATE canvases SET last_seq = ? WHERE id = ?;",
@@ -462,8 +508,9 @@ public final class Projection {
             try box.run("DELETE FROM canvas_links WHERE id = ?;", [.text(id.raw.uuidString)])
 
         case .tagCreate(let tag):
-            // 名字唯一：同名标签换 ID 时不覆盖已有行（命令层本来也会复用同 ID）
-            try box.run("INSERT INTO tags(id, name) VALUES(?, ?) ON CONFLICT(name) DO NOTHING;",
+            // 名字唯一：同名标签换 ID 时不覆盖已有行（命令层本来也会复用同 ID）；
+            // 整库重建时同一 tag.create 可能在不同画布流里各出现一次，按 id 幂等忽略
+            try box.run("INSERT OR IGNORE INTO tags(id, name) VALUES(?, ?);",
                         [.text(tag.id.raw.uuidString), .text(tag.name)])
 
         case .tagsSet(let id, let tagIDs):
@@ -473,6 +520,18 @@ public final class Projection {
                 try box.run("INSERT OR IGNORE INTO canvas_tags(canvas_id, tag_id) VALUES(?, ?);",
                             [key, .text(tagID.raw.uuidString)])
             }
+
+        case .tagRename(let id, let name):
+            try box.run("UPDATE tags SET name = ? WHERE id = ?;",
+                        [.text(name), .text(id.raw.uuidString)])
+
+        case .tagMerge(let from, let to):
+            let source = SQLValue.text(from.raw.uuidString)
+            let target = SQLValue.text(to.raw.uuidString)
+            // 目标上已同时挂着的画布按主键去重：先改写（忽略冲突），再清掉残留的 from 行
+            try box.run("UPDATE OR IGNORE canvas_tags SET tag_id = ? WHERE tag_id = ?;", [target, source])
+            try box.run("DELETE FROM canvas_tags WHERE tag_id = ?;", [source])
+            try box.run("DELETE FROM tags WHERE id = ?;", [source])
 
         case .undo, .redo:
             break // 状态由 rebuild 的 skipping 决定，投影层不增量处理

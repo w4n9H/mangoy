@@ -45,6 +45,11 @@ final class EventCodecTests: XCTestCase {
         let relationID = RelationID(raw: try XCTUnwrap(relation.newID))
         try store.apply(.deleteRelation(relationID), now: TestRig.t0)
         try store.apply(.setCanvasTags(canvas, ["知识管理", "Agent"]), now: TestRig.t0)
+        let tags = store.tags(of: canvas)
+        if let agent = tags.first(where: { $0.name == "Agent" }), let knowledge = tags.first(where: { $0.name == "知识管理" }) {
+            try store.apply(.renameTag(agent.id, "Agent 模式"), now: TestRig.t0)
+            try store.apply(.mergeTags(from: agent.id, into: knowledge.id), now: TestRig.t0)
+        }
         try store.apply(.archiveCanvas(canvas, true), now: TestRig.t0)
         try store.apply(.deleteBlocks([second]), now: TestRig.t0)
         try store.undo(canvas, now: TestRig.t0)
@@ -61,7 +66,7 @@ final class EventCodecTests: XCTestCase {
         for expected in [
             "canvas.create", "canvas.rename", "canvas.resize", "canvas.archive",
             "block.add", "block.title", "block.text", "block.frames", "block.group", "block.delete",
-            "relation.add", "relation.delete", "tag.create", "tags.set", "undo", "redo",
+            "relation.add", "relation.delete", "tag.create", "tags.set", "tag.rename", "tag.merge", "undo", "redo",
         ] {
             XCTAssertTrue(kinds.contains(expected), "脚本漏了 \(expected)")
         }

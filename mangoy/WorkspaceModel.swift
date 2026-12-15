@@ -957,6 +957,25 @@ final class WorkspaceModel: ObservableObject {
         setTags(store.tags(of: canvas.id).map(\.name).filter { $0 != name })
     }
 
+    /// P4 §7：标签重命名（全局生效，所有画布跟着变）
+    func renameTag(_ id: TagID, to name: String) {
+        apply(.renameTag(id, name))
+    }
+
+    /// P4 §7：标签合并（from 合并进 into；当前筛选若指着 from 跟着挪到 into）
+    func mergeTag(_ from: TagID, into: TagID) {
+        guard apply(.mergeTags(from: from, into: into)) != nil else { return }
+        if libraryTag == from { libraryTag = into }
+        if graphTag == from {
+            graphTag = into
+            if mode == .graph { refreshGraph(resetFit: true) }
+        }
+        if searchTag == from {
+            searchTag = into
+            if mode == .search { refreshSearch(resetCursor: true) }
+        }
+    }
+
     // MARK: - 画布库
 
     func rename(_ id: CanvasID, to title: String) {

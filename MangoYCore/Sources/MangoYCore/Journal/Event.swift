@@ -43,6 +43,9 @@ public enum EventOp: Hashable, Sendable {
 
     case tagCreate(Tag)
     case tagsSet(CanvasID, [TagID])
+    /// P4 §7：标签重命名/合并（全局标签对象，事件记在首个使用该标签的画布流里）
+    case tagRename(TagID, String)
+    case tagMerge(from: TagID, to: TagID)
 
     case undo(UUID)
     case redo(UUID)
@@ -77,6 +80,8 @@ extension EventOp {
         case .canvasUnlink: return "canvas.unlink"
         case .tagCreate: return "tag.create"
         case .tagsSet: return "tags.set"
+        case .tagRename: return "tag.rename"
+        case .tagMerge: return "tag.merge"
         case .undo: return "undo"
         case .redo: return "redo"
         }
@@ -131,6 +136,12 @@ extension EventOp {
         case .tagsSet(let canvasID, let ids):
             try c.encode(canvasID, forKey: .id)
             try c.encode(ids, forKey: .ids)
+        case .tagRename(let id, let name):
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .title)
+        case .tagMerge(let from, let to):
+            try c.encode(from, forKey: .id)
+            try c.encode(to, forKey: .target)
         case .undo(let target), .redo(let target):
             try c.encode(target, forKey: .target)
         }
@@ -182,6 +193,13 @@ extension EventOp {
             return .tagCreate(try c.decode(Tag.self, forKey: .tag))
         case "tags.set":
             return .tagsSet(try c.decode(CanvasID.self, forKey: .id), try c.decode([TagID].self, forKey: .ids))
+        case "tag.rename":
+            return .tagRename(try c.decode(TagID.self, forKey: .id), try c.decode(String.self, forKey: .title))
+        case "tag.merge":
+            return .tagMerge(
+                from: try c.decode(TagID.self, forKey: .id),
+                to: try c.decode(TagID.self, forKey: .target)
+            )
         case "undo":
             return .undo(try c.decode(UUID.self, forKey: .target))
         case "redo":

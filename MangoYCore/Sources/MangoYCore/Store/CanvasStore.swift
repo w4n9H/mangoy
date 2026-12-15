@@ -53,6 +53,7 @@ public final class CanvasStore {
         let dbIDs = Set(try projection.knownCanvases())
         let dbState = try projection.loadState()
         var loaded = CanvasState()
+        var usedJournalReplay = false
 
         for canvasID in logIDs.union(dbIDs) {
             let read = try log.read(canvasID)
@@ -72,6 +73,7 @@ public final class CanvasStore {
                 try projection.rebuild(canvasID, from: events, skipping: [])
                 undoStacks[canvasID] = Self.undoStack(in: events)
                 bootIssues.append(.recoveredFromProjection(canvasID))
+                usedJournalReplay = true
                 continue
             }
 
@@ -90,6 +92,7 @@ public final class CanvasStore {
                 Self.replay(read.events, canvas: canvasID, into: &loaded, skipping: skipped)
                 undoneChanges[canvasID] = skipped
                 try projection.rebuild(canvasID, from: read.events, skipping: skipped)
+                usedJournalReplay = true
                 if dbSeq < 0 {
                     bootIssues.append(.replayedAll(canvasID))
                 } else if dbSeq < read.lastSeq {
@@ -98,6 +101,21 @@ public final class CanvasStore {
             }
         }
 
+        // 全局标签事件（重命名/合并）跨画布：只要有画布走了事件流重放，就必须整库按统一顺序重放，
+        // 否则逐画布重放会把别的画布上旧的 tagsSet 盖回合并前状态
+        let hasGlobalTagOps = journal.values.contains { events in
+            events.contains { $0.op.isGlobalTagOp }
+        }
+        if usedJournalReplay && hasGlobalTagOps {
+            state = loaded
+            rebuildAll()
+            loaded = state
+            do {
+                try projection.rebuildAll(journal, skipping: undoneChanges)
+            } catch {
+                lastPersistenceError = "重建标签投影失败：\(error)"
+            }
+        }
         loaded.pruneDanglingCanvasLinks()
         state = loaded
     }
@@ -439,7 +457,11 @@ public final class CanvasStore {
         let event = Event(seq: nextSeq(for: canvasID), ts: now, cs: changeSet.id, origin: .human, op: op)
         changeSet.events = [event]
         journal[canvasID, default: []].append(event)
-        rebuild(canvasID)
+        if let target = op.bookkeepingTarget, isGlobalTagChange(target, canvasID: canvasID) {
+            rebuildAll()
+        } else {
+            rebuild(canvasID)
+        }
         // 撤销/重做没有新内容，但事件必须落盘——否则"撤销后重启"结果不一致
         persist(changeSet)
         return ApplyResult(changeSet: changeSet, newID: nil, notices: [])
@@ -483,12 +505,18 @@ public final class CanvasStore {
                 return false
             }
             if isBookkeeping {
-                // 撤销/重做改了"跳过哪些 ChangeSet"，增量 upsert 表达不了 → 整画布重建
-                try projection.rebuild(
-                    canvasID,
-                    from: journal[canvasID] ?? [],
-                    skipping: undoneChanges[canvasID] ?? []
-                )
+                // 撤销/重做改了"跳过哪些 ChangeSet"，增量 upsert 表达不了 → 整画布重建；
+                // 全局标签变更影响所有画布的标签引用 → 整库重建
+                let target = changeSet.events.lazy.compactMap { $0.op.bookkeepingTarget }.first
+                if let target, isGlobalTagChange(target, canvasID: canvasID) {
+                    try projection.rebuildAll(journal, skipping: undoneChanges)
+                } else {
+                    try projection.rebuild(
+                        canvasID,
+                        from: journal[canvasID] ?? [],
+                        skipping: undoneChanges[canvasID] ?? []
+                    )
+                }
             } else {
                 try projection.apply(changeSet.events, canvas: canvasID)
             }
@@ -520,6 +548,47 @@ public final class CanvasStore {
             state.apply(event)
         }
         state.lastSeqByCanvas[canvasID] = events.last?.seq ?? 0
+    }
+
+    /// 整库重放（全局标签变更被撤销/重做时）：基础事件按流重放，全局标签事件统一放最后按时间顺序。
+    private func rebuildAll() {
+        var fresh = CanvasState()
+        for (_, event) in allActiveEvents() {
+            fresh.apply(event)
+        }
+        for id in journal.keys {
+            fresh.lastSeqByCanvas[id] = journal[id]?.last?.seq ?? 0
+        }
+        fresh.pruneDanglingCanvasLinks()
+        state = fresh
+    }
+
+    private func allActiveEvents() -> [(CanvasID, Event)] {
+        let ids = journal.keys.sorted { $0.raw.uuidString < $1.raw.uuidString }
+        var base: [(CanvasID, Event)] = []
+        var global: [(CanvasID, Event)] = []
+        for id in ids {
+            let skipped = undoneChanges[id] ?? []
+            for event in journal[id] ?? [] where !skipped.contains(event.cs) {
+                guard !event.op.isBookkeeping else { continue }
+                if event.op.isGlobalTagOp {
+                    global.append((id, event))
+                } else {
+                    base.append((id, event))
+                }
+            }
+        }
+        global.sort { lhs, rhs in
+            if lhs.1.ts != rhs.1.ts { return lhs.1.ts < rhs.1.ts }
+            let l = lhs.0.raw.uuidString, r = rhs.0.raw.uuidString
+            if l != r { return l < r }
+            return lhs.1.seq < rhs.1.seq
+        }
+        return base + global
+    }
+
+    private func isGlobalTagChange(_ target: UUID, canvasID: CanvasID) -> Bool {
+        (journal[canvasID] ?? []).contains { $0.cs == target && $0.op.isGlobalTagOp }
     }
 
     // MARK: - 校验 + 生成事件
@@ -793,7 +862,39 @@ public final class CanvasStore {
             }
             ops.append(.tagsSet(canvasID, tagIDs))
             return Plan(canvasID: canvasID, ops: ops, newID: nil)
+
+        case .renameTag(let id, let name):
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { throw CommandError.emptyTagName }
+            guard state.tags[id] != nil else { throw CommandError.tagNotFound(id) }
+            if let existing = state.tag(named: trimmed), existing.id != id {
+                throw CommandError.duplicateTagName(trimmed)
+            }
+            let owner = try tagOwnerStream(id)
+            return Plan(canvasID: owner, ops: [.tagRename(id, trimmed)], newID: nil)
+
+        case .mergeTags(let from, let into):
+            guard from != into else { throw CommandError.tagNotFound(from) }
+            guard state.tags[from] != nil else { throw CommandError.tagNotFound(from) }
+            guard state.tags[into] != nil else { throw CommandError.tagNotFound(into) }
+            let owner = try tagOwnerStream(from, fallback: into)
+            return Plan(canvasID: owner, ops: [.tagMerge(from: from, to: into)], newID: nil)
         }
+    }
+
+    /// 全局标签事件记在哪个画布的事件流里：优先首个使用该标签的画布（按 id 确定），
+    /// 没有使用方就退到 fallback 标签的使用方，再退到首张画布。撤销/重做也从这条流走。
+    private func tagOwnerStream(_ tagID: TagID, fallback: TagID? = nil) throws -> CanvasID {
+        let ordered = state.canvases.keys.sorted { $0.raw.uuidString < $1.raw.uuidString }
+        if let using = ordered.first(where: { state.tagsByCanvas[$0]?.contains(tagID) == true }) {
+            return using
+        }
+        if let fallback,
+           let usingFallback = ordered.first(where: { state.tagsByCanvas[$0]?.contains(fallback) == true }) {
+            return usingFallback
+        }
+        if let first = ordered.first { return first }
+        throw CommandError.tagNotFound(tagID)
     }
 }
 

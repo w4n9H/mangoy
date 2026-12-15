@@ -21,6 +21,8 @@ public enum CommandError: Error, Hashable, Sendable {
     case canvasLinkNotFound(CanvasLinkID)
     case groupTargetInvalid(BlockID)
     case duplicateTagName(String)
+    /// P4 §7 标签重命名/合并
+    case emptyTagName
     case emptySelection
     case blocksFromDifferentCanvas
 }
@@ -46,6 +48,7 @@ extension CommandError: CustomStringConvertible {
         case .canvasLinkNotFound(let id): return "画布关联不存在: \(id)"
         case .groupTargetInvalid(let id): return "目标不是分组块: \(id)"
         case .duplicateTagName(let name): return "标签已存在: \(name)"
+        case .emptyTagName: return "标签名不能为空"
         case .emptySelection: return "没有选中任何块"
         case .blocksFromDifferentCanvas: return "这些块不属于同一张画布"
         }
@@ -87,6 +90,10 @@ public enum CanvasCommand: Sendable {
     /// 覆盖式打标签。传**名字**：同名标签全局复用，store 负责 find-or-create
     /// （标签是跨画布对象，让 UI 先建再传 ID 只会多一步且容易建重复）。
     case setCanvasTags(CanvasID, [String])
+
+    /// P4 §7：标签重命名 / 合并（最小版；一次命令 = 一步撤销）
+    case renameTag(TagID, String)
+    case mergeTags(from: TagID, into: TagID)
 }
 
 /// 一次命令产生的副作用提示（不阻断，只是告诉调用方"我替你改了点什么"）。

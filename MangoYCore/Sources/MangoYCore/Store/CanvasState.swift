@@ -151,6 +151,22 @@ extension CanvasState {
             tagsByCanvas[id] = Set(tagIDs)
             touch(id, at: event.ts)
 
+        case .tagRename(let id, let name):
+            if var tag = tags[id] {
+                tag.name = name
+                tags[id] = tag
+            }
+
+        case .tagMerge(let from, let to):
+            guard from != to, tags[to] != nil else { break }
+            for canvasID in tagsByCanvas.keys {
+                guard var set = tagsByCanvas[canvasID], set.contains(from) else { continue }
+                set.remove(from)
+                set.insert(to)
+                tagsByCanvas[canvasID] = set
+            }
+            tags.removeValue(forKey: from)
+
         case .undo, .redo:
             break  // 只影响"跳过哪些 ChangeSet"，由重放器处理
         }
@@ -195,7 +211,32 @@ extension EventOp {
         case .canvasUnlink: return nil
         case .tagCreate: return nil
         case .tagsSet(let id, _): return id
+        case .tagRename, .tagMerge: return nil
         case .undo, .redo: return nil
+        }
+    }
+
+    /// 跨画布的全局标签变更：撤销/重做不能只重建单张画布（会留下别的画布上的旧标签引用）
+    public var isGlobalTagOp: Bool {
+        switch self {
+        case .tagRename, .tagMerge: return true
+        default: return false
+        }
+    }
+
+    /// 撤销/重做记账事件本身（不改变业务状态，只改变"跳过哪些 ChangeSet"）
+    public var isBookkeeping: Bool {
+        switch self {
+        case .undo, .redo: return true
+        default: return false
+        }
+    }
+
+    /// 撤销/重做指向的 ChangeSet
+    public var bookkeepingTarget: UUID? {
+        switch self {
+        case .undo(let target), .redo(let target): return target
+        default: return nil
         }
     }
 }

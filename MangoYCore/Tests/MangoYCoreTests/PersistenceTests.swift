@@ -182,4 +182,31 @@ final class PersistenceTests: XCTestCase {
         let second = try openStore()
         XCTAssertTrue(second.canvases(includingArchived: true).isEmpty, "删掉的画布不能自己回来")
     }
+
+    // MARK: - 全局标签操作（P4 §7）
+
+    func testTagMergeAndUndoSurviveReopen() throws {
+        let first = try openStore()
+        let a = try TestRig.canvas(first, title: "A")
+        let b = try TestRig.canvas(first, title: "B")
+        try first.apply(.setCanvasTags(a, ["方法论", "知识管理"]), now: TestRig.t0)
+        try first.apply(.setCanvasTags(b, ["方法论"]), now: TestRig.t0)
+        let from = try XCTUnwrap(first.tags(of: a).first(where: { $0.name == "方法论" }))
+        let into = try XCTUnwrap(first.tags(of: a).first(where: { $0.name == "知识管理" }))
+        let merged = try first.apply(.mergeTags(from: from.id, into: into.id), now: TestRig.t0)
+
+        let second = try openStore()
+        XCTAssertEqual(second.tags(of: a).map(\.name), ["知识管理"])
+        XCTAssertEqual(second.tags(of: b).map(\.name), ["知识管理"])
+
+        // 重启后继续 ⌘Z：合并被整库重放撤回，投影也一起还原
+        let owner = merged.changeSet.canvasID
+        try second.undo(owner, now: TestRig.t0)
+        XCTAssertEqual(second.tags(of: a).map(\.name), ["方法论", "知识管理"])
+        XCTAssertEqual(second.tags(of: b).map(\.name), ["方法论"])
+
+        let third = try openStore()
+        XCTAssertEqual(third.tags(of: a).map(\.name), ["方法论", "知识管理"])
+        XCTAssertEqual(third.tags(of: b).map(\.name), ["方法论"], "重启后撤销的合并不能再合并回来")
+    }
 }

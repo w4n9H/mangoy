@@ -9,6 +9,8 @@ struct LibraryPane: View {
     @State private var renaming: CanvasID?
     @State private var renameText = ""
     @State private var pendingDelete: CanvasModel?
+    @State private var renamingTag: Tag?
+    @State private var tagRenameText = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -149,6 +151,19 @@ struct LibraryPane: View {
         } message: { canvas in
             Text("永久删除会移除这张画布上的 \(model.store.blocks(in: canvas.id).count) 个内容块与全部关系，无法撤销。")
         }
+        .alert("重命名标签", isPresented: Binding(
+            get: { renamingTag != nil },
+            set: { if !$0 { renamingTag = nil } }
+        )) {
+            TextField("标签名称", text: $tagRenameText)
+            Button("取消", role: .cancel) { renamingTag = nil }
+            Button("保存") {
+                if let tag = renamingTag { model.renameTag(tag.id, to: tagRenameText) }
+                renamingTag = nil
+            }
+        } message: {
+            Text("重命名会同步更新所有使用该标签的画布；同名冲突会被拒绝。")
+        }
     }
 
     // MARK: - 搜索
@@ -192,6 +207,26 @@ struct LibraryPane: View {
         }
         .buttonStyle(.plain)
         .help(selected ? "点击取消标签筛选" : "只显示带这个标签的画布")
+        .contextMenu {
+            Button("重命名…") {
+                tagRenameText = tag.name
+                renamingTag = tag
+            }
+            let others = allTags.filter { $0.id != tag.id }
+            if !others.isEmpty {
+                Menu("合并到…") {
+                    ForEach(others) { target in
+                        Button(target.name) {
+                            model.mergeTag(tag.id, into: target.id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var allTags: [Tag] {
+        model.store.state.tags.values.sorted { $0.name < $1.name }
     }
 
     /// 命中范围：画布标题 + 标签名（块内容的全文检索要等 P4 的 FTS5）。

@@ -1,6 +1,6 @@
 # P4 网络化：标签 / Graph / FTS 检索（设计稿）
 
-> 状态：**草案 v1 · 2026-12-15**，未开工。前置：P3 已交付（tag `0.0.3`，门禁 300 绿，`P3-functional-design.md` §13）。
+> 状态：**已实现（P4.1–P4.5，门禁绿，317 用例）· 2026-12-15**。前置：P3 已交付（tag `0.0.3`，门禁 300 绿，`P3-functional-design.md` §13）。
 > 输入：`P0-functional-design.md` §3 的 D5（P4 先做 SQLite FTS5，中文按字符 bigram，不碰 embedding）+ §4 的 P4 行（产出：画布关联视图 + 全局搜索 + 跳回来源块；门禁：20 张画布下 Graph 可读；搜索命中能跳转；无结果不做假答案）。
 > 这一页只回答一件事：**画布多起来以后，人怎么重新找到某一句话、怎么看出几张画布为什么相关、怎么从图谱/搜索结果一步跳回那个块。**
 > 不改 D1（JSONL 是唯一真相，SQLite 只是投影）；不做微语义回答（那是 P5 的 micro rag agent）。
@@ -318,3 +318,20 @@ public enum SearchIndex {
 | P4.3 | `CanvasLink` 模型/事件/命令/投影 + 撤销/删画布清理 | 9.1 #4 绿 |
 | P4.4 | `CanvasGraph` 快照/布局 + `GraphPane` + 建边删边 + 摘要卡 + 标签过滤 + 左栏标签段 | 9.1 #5–#6 绿；手测 #1/#5/#6/#8 过 |
 | P4.5 | 标签重命名/合并（若拍板）+ 菜单快捷键 + `docs/P4-functional-design.md` 状态同步 + 收尾走查 | 9.2 全表过；门禁绿后等拍板 commit |
+
+---
+
+## 13. 落地记录（2026-12-15）
+
+- 提交：`f2f4b50` P4.1 全文索引与切词；`4cfd9ee` / `ab1cce6` / `040a04f` P4.2 模式切换、搜索面与紧凑工具栏；`fccb280` P4.3 跨画布显式关联；`990d647` P4.4 图谱快照/布局与 `GraphPane`；本提交 P4.5 标签最小版收尾 + 文档同步。
+- §11 待拍板按建议全部落地：Graph 实线走 `CanvasLink` 事件；确定性力导向 + 可拖拽钉住；FTS5 中文 bigram；搜索只覆盖标题/标签/块正文；模式切换放窗口工具栏；标签重命名/合并做最小版；⌘F 画布内查找保持纯字符串。
+- 与设计稿的差异：
+  - `GraphModel.swift` 放在 `MangoYCore/Sources/MangoYCore/Search/`；`GraphScope` 额外带 `titleQuery`（图谱标题即时过滤）；`GraphNode` 额外带 `title`/`updatedAt`/`archived`；`GraphEdge` 带 `from`/`to`/`id`。
+  - 布局常量：最小节点间距 `minNodeDistance = 140`、坐标限幅 `layoutLimit = 1600`；`pinned` 节点只受力不移动；最小间距分离固定 40 轮、无随机，保证同输入同输出。
+  - 标签重命名/合并（P4.5 拍板做最小版）：`renameTag` / `mergeTags` 事件记在「首个使用该标签的画布（按画布 id 确定）」流里，撤销/重做也从这张画布走；合并是跨画布全局事件，撤销/重做触发整库重放（`CanvasStore.rebuildAll` / `Projection.rebuildAll`，全局标签事件放最后按时间顺序重放），否则只重建单画布会留下其它画布的旧标签引用；投影 `tagCreate` 改为 `INSERT OR IGNORE` 以兼容整库重放。左栏标签胶囊右键「重命名… / 合并到…」，冲突走现有 `errorMessage` 弹窗。
+  - 图谱建边用 `CanvasLinkSheet`（可搜索画布下拉 + 语义分段 + 双向勾选）；删边支持右键与选中后 Delete；未新增菜单快捷键（沿用 ⌃1/2/3、⌘⇧F）。
+  - 走查口子（DEBUG）：`MANGOY_GRAPH_DEMO=1` 铺 20 张画布/8 标签/若干关联，`MANGOY_MODE=graph` 启动进图谱，`MANGOY_GRAPH_SELECT=1` 选中首节点。
+- 验证：
+  - Core 单测 9.1 #1–#7 全绿（317 cases）：`SearchIndexTests`、`CanvasLinkTests`（6）、`GraphTests`（3）、`TagEditTests`（3，含投影整库重建还原）、`PersistenceTests` 新增标签合并撤销重启回放、`EventCodecTests` 覆盖 `canvas.link/unlink`、`tag.rename/merge`。
+  - 实机截图已验证：20 节点图谱排布可读、实线/虚线可辨、选中节点高亮降噪与摘要卡、左栏标签段与筛选胶囊、模式切换与工具栏。
+  - 真机未验（本机未授权辅助功能，鼠标/键盘交互无法脚本驱动，需手点）：9.2 #1 拖节点/建边交互、#2/#3/#4 搜索 UI 点击、#5 三处标签筛选联动、#6 图谱里建边删边与 ⌘Z/⌘⇧Z 的完整鼠标剧本、#8 切面往返、#9 左栏标签右键重命名/合并的弹窗与撤销（对应 Core 行为已由单测覆盖）。
