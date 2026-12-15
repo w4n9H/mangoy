@@ -37,10 +37,6 @@ struct RootView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            // P4 §3：一级切换（画布 / 图谱 / 搜索）悬浮在中栏顶部，不改三栏骨架
-            .overlay(alignment: .top) {
-                modeSwitch.padding(.top, 10)
-            }
             // 图谱 / 搜索是只读面：右栏 Agent 让宽度，切回画布恢复原来的显隐
             if model.mode == .canvas, model.inspectorVisible {
                 Divider()
@@ -51,6 +47,13 @@ struct RootView: View {
         }
         .frame(minWidth: 1100, minHeight: 720)
         .environmentObject(session)
+        // P4 §3：一级切换（画布 / 图谱 / 搜索）放窗口工具栏正中：
+        // 不占画布高度，也不浮在内容上压搜索框（悬浮胶囊试过，会压住搜索框/长标题）
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                modeSwitch
+            }
+        }
         #if DEBUG
         // 走查用：系统外观不能靠 osascript 切（没有自动化授权），用环境变量强制一次
         .preferredColorScheme(
