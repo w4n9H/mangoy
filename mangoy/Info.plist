@@ -6,5 +6,9 @@
 	     其余键由 Xcode GENERATE_INFOPLIST_FILE 生成并与本文件合并。 -->
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
+	<key>CFBundleDisplayName</key>
+	<string>MangoY</string>
+	<key>CFBundleName</key>
+	<string>MangoY</string>
 </dict>
 </plist>

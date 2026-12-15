@@ -161,8 +161,11 @@ jobs:
           ver="${{ steps.ver.outputs.version }}"
           ver="${ver:-0.0.0-dev}"
           name="MangoY-$ver-arm64"
+          # 包内 App 目录名用 MangoY.app（与 MangoX 一致；Dock/启动台显示名取自 bundle 名，产物目录仍是 mangoy.app）
+          rm -rf "$RUNNER_TEMP/stage"; mkdir -p "$RUNNER_TEMP/stage"
+          cp -pR "dist/$TARGET.app" "$RUNNER_TEMP/stage/MangoY.app"
           # ditto 而非 zip: zip 在跨卷解压时会丢 Mach-O 执行位, 症状是下载后双击没反应。
-          ditto -c -k --sequesterRsrc --keepParent "dist/$TARGET.app" "dist/$name.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/stage/MangoY.app" "dist/$name.zip"
           ls -lh dist/
 
       # 模拟一次「从 Release 下载」：隔离属性 → 交付脚本解包/清属性/重签/校验。
