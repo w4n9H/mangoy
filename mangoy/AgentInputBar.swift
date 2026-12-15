@@ -51,8 +51,8 @@ struct AgentInputBar: View {
             }
         }
         .padding(.bottom, 16)
-        .animation(.easeInOut(duration: 0.15), value: session.isRunning)
-        .animation(.easeInOut(duration: 0.15), value: session.hasKey)
+        .animation(MangoTheme.Motion.fast, value: session.isRunning)
+        .animation(MangoTheme.Motion.fast, value: session.hasKey)
         .onChange(of: model.selectedCanvas) { _, _ in
             text = ""
         }
@@ -79,14 +79,19 @@ struct AgentInputBar: View {
     private var inputBar: some View {
         HStack(spacing: 8) {
             Button { showFilePicker = true } label: {
-                Image(systemName: "paperclip").font(.system(size: 13))
+                Image(systemName: "paperclip")
+                    .font(MangoType.ui)
+                    .foregroundStyle(MangoTheme.textSecondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(RoundedRectangle(cornerRadius: MangoTheme.Radius.md))
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .help("选一个 .md / .txt 文档")
 
             TextField(placeholder, text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(MangoType.body)
+                .foregroundStyle(MangoTheme.textPrimary)
                 .lineLimit(1...3)
                 .focused($focused)
                 .disabled(!session.hasKey)
@@ -95,11 +100,11 @@ struct AgentInputBar: View {
             if !text.isEmpty {
                 // 识别结果常显：判错了用户要能立刻看懂"它把什么当成什么"
                 Text(classifiedLabel)
-                    .font(.system(size: 10))
+                    .font(MangoType.micro)
+                    .foregroundStyle(MangoTheme.accentAction)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.secondary.opacity(0.14)))
-                    .foregroundStyle(.secondary)
+                    .background(Capsule().fill(MangoTheme.accentSoft))
             }
 
             modelChip
@@ -107,30 +112,39 @@ struct AgentInputBar: View {
 
             if session.hasKey {
                 Button(action: send) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 18))
-                        .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
+                    Image(systemName: "arrow.up")
+                        .font(MangoType.ui)
+                        .foregroundStyle(canSend ? MangoTheme.onAccent : MangoTheme.textMuted)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(canSend ? MangoTheme.accentAction : MangoTheme.inputWell))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .disabled(!canSend)
                 .help("生成（↩）")
             } else {
                 // 占位文字说"先去设置"，这里就给一个真能去的按钮（§6.1）
                 Button { openSettings() } label: {
                     Image(systemName: "key.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Color.accentColor)
+                        .font(MangoType.ui)
+                        .foregroundStyle(MangoTheme.accentAction)
+                        .frame(width: 28, height: 28)
+                        .contentShape(RoundedRectangle(cornerRadius: MangoTheme.Radius.md))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .help("打开设置填 DeepSeek API Key（⌘,）")
             }
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 44)
         .frame(maxWidth: 720)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary, lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
+        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.xl, style: .continuous)
+            .fill(MangoTheme.surface))
+        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.xl, style: .continuous)
+            .strokeBorder(focused ? MangoTheme.accent.opacity(0.30) : MangoTheme.border,
+                          lineWidth: focused ? 2 : MangoTheme.Metric.hairline))
+        .shadow(color: MangoTheme.shadowFloat,
+                radius: MangoTheme.shadowFloatRadius,
+                y: MangoTheme.shadowFloatY)
         .padding(.horizontal, 24)
         .onAppear { focused = session.hasKey }
         .onTapGesture {
@@ -143,27 +157,33 @@ struct AgentInputBar: View {
             ProgressView().controlSize(.small)
             Text((session.isEditing ? "改画布中" : "生成中")
                  + (session.inputLabel.isEmpty ? "" : " · \(session.inputLabel)"))
-                .font(.system(size: 12))
+                .font(MangoType.body)
+                .foregroundStyle(MangoTheme.textPrimary)
             Text(currentStepText)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textSecondary)
                 .lineLimit(1)
             Text("画布暂时只读")
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textTertiary)
                 .fixedSize()
             Spacer(minLength: 8)
             Button("停止") { session.cancel() }
                 .buttonStyle(.borderless)
-                .font(.system(size: 12))
+                .font(MangoType.ui)
+                .foregroundStyle(MangoTheme.accentAction)
                 .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
         .frame(maxWidth: 520)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary, lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
+        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.xl, style: .continuous)
+            .fill(MangoTheme.surface))
+        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.xl, style: .continuous)
+            .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
+        .shadow(color: MangoTheme.shadowFloat,
+                radius: MangoTheme.shadowFloatRadius,
+                y: MangoTheme.shadowFloatY)
     }
 
     // MARK: - chips
@@ -214,11 +234,11 @@ struct AgentInputBar: View {
 
     private func chip(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Color.secondary.opacity(0.10)))
+            .font(MangoType.ui)
+            .foregroundStyle(MangoTheme.textSecondary)
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(Capsule().fill(MangoTheme.surfaceRaised))
     }
 
     // MARK: - 动作

@@ -153,7 +153,7 @@ struct BlockCardView: View {
     private var connectHandle: some View {
         if hovering && !isEditing && block.kind != .group {
             Circle()
-                .fill(model.linkDrag?.from == block.id ? Color.accentColor : Color.secondary.opacity(0.5))
+                .fill(model.linkDrag?.from == block.id ? MangoTheme.accent : MangoTheme.textMuted.opacity(0.55))
                 .frame(width: 9, height: 9)
                 .offset(x: 6)
                 .gesture(linkGesture)
@@ -372,9 +372,9 @@ struct BlockCardView: View {
     private var border: some View {
         RoundedRectangle(cornerRadius: block.kind == .group ? 10 : 8)
             .strokeBorder(
-                isSelected ? Color.accentColor : (block.kind == .group ? Color.secondary.opacity(0.25) : Color(nsColor: .separatorColor)),
+                isSelected ? MangoTheme.accent : (block.kind == .group ? MangoTheme.textMuted.opacity(0.30) : MangoTheme.border),
                 style: StrokeStyle(
-                    lineWidth: isSelected ? 1.5 : 0.5,
+                    lineWidth: isSelected ? 2 : MangoTheme.Metric.hairline,
                     dash: block.kind == .group ? [4, 3] : []
                 )
             )
@@ -394,7 +394,7 @@ struct BlockCardView: View {
             GeometryReader { geo in
                 ForEach(availableHandles) { handle in
                     Rectangle()
-                        .fill(Color.accentColor)
+                        .fill(MangoTheme.accent)
                         .frame(width: 7, height: 7)
                         .position(handle.point(in: geo.size))
                         .gesture(resizeGesture(handle))

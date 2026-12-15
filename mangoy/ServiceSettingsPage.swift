@@ -30,7 +30,7 @@ private struct ServiceSettingsContent: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: MangoTheme.Metric.settingsCardSpacing) {
             serviceCard
             if controller.state.isOn, let token = controller.token {
                 tokenCard(token)
@@ -75,24 +75,24 @@ private struct ServiceSettingsContent: View {
     // MARK: - 卡片 1：本地知识服务
 
     private var serviceCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: MangoTheme.Spacing.space3) {
             SettingsCardHeader(title: "本地知识服务",
                                detail: "仅本机访问，不开放到局域网或公网。")
-            Divider()
+            MangoDivider()
             HStack(spacing: 8) {
                 Image(systemName: statusIcon)
-                    .font(.system(size: 12))
+                    .font(MangoType.ui)
                     .foregroundStyle(statusColor)
                 Text(controller.statusText)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(MangoType.ui)
                     .foregroundStyle(statusColor)
                 Spacer()
             }
             Text("服务只在本次运行期间开启，退出应用后停止；不会随 App 启动自动开启。")
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Divider()
+            MangoDivider()
             settingsRow(title: "开启本地服务",
                         detail: "默认关；开启后只监听 127.0.0.1，每次开启都会生成新口令，关闭即失效。") {
                 Toggle("", isOn: Binding(
@@ -106,14 +106,19 @@ private struct ServiceSettingsContent: View {
                 .fixedSize()
                 .disabled(controller.state == .starting || (!controller.isOn && controller.readScopeIsEmpty))
             }
-            Divider()
+            MangoDivider()
             settingsRow(title: "端口",
                         detail: "1024–65535，默认 8787；运行中不可改。") {
                 HStack(spacing: 8) {
                     TextField("8787", text: $portText)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12))
-                        .frame(width: 76)
+                        .textFieldStyle(.plain)
+                        .font(MangoType.body)
+                        .padding(.horizontal, MangoTheme.Spacing.space2)
+                        .frame(width: 76, height: MangoTheme.Metric.controlHeight)
+                        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.sm, style: .continuous)
+                            .fill(MangoTheme.inputWell))
+                        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.sm, style: .continuous)
+                            .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
                         .disabled(controller.isOn || controller.state == .starting)
                         .onSubmit { applyPort() }
                     Button("保存") { applyPort() }
@@ -123,26 +128,26 @@ private struct ServiceSettingsContent: View {
             }
             if let error = controller.configError {
                 Text(error)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.red)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let notice = controller.tagCleanupNotice {
                 Text(notice)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.orange)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if case .failed(let message) = controller.state {
                 Text(message)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.red)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if controller.readScopeIsEmpty {
                 Text("先选至少一个标签（「允许读取」目前没有任何可用标签，开关已禁用）。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.orange)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -160,10 +165,10 @@ private struct ServiceSettingsContent: View {
 
     private var statusColor: Color {
         switch controller.state {
-        case .off: return .secondary
-        case .starting: return .orange
-        case .running: return Color(nsColor: .systemGreen)
-        case .failed: return Color(nsColor: .systemRed)
+        case .off: return MangoTheme.textTertiary
+        case .starting: return MangoTheme.warning
+        case .running: return MangoTheme.success
+        case .failed: return MangoTheme.danger
         }
     }
 
@@ -181,16 +186,16 @@ private struct ServiceSettingsContent: View {
     // MARK: - 卡片 2：访问口令（仅运行中显示）
 
     private func tokenCard(_ token: ServiceToken) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: MangoTheme.Spacing.space3) {
             SettingsCardHeader(title: "访问口令",
                                detail: "每次开启都会生成一个新口令，关闭服务或退出应用后失效。不要把它写进画布、会话或发给别人。")
-            Divider()
+            MangoDivider()
             settingsRow(title: "本次口令",
                         detail: "只存在内存；默认遮蔽，点「显示」才明文。旧口令在重新生成后立即失效。") {
                 HStack(spacing: 8) {
                     Text(showToken ? token.value : String(repeating: "•", count: 16))
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(showToken ? .primary : .secondary)
+                        .font(MangoType.mono(12))
+                        .foregroundStyle(showToken ? MangoTheme.textPrimary : MangoTheme.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
@@ -234,10 +239,10 @@ private struct ServiceSettingsContent: View {
     }
 
     private var readScopeCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: MangoTheme.Spacing.space3) {
             SettingsCardHeader(title: "允许读取",
                                detail: "应用内搜索和提问读取同一套本地知识；这里只约束外部调用能读哪些画布。")
-            Divider()
+            MangoDivider()
             Picker("", selection: Binding(
                 get: { readMode },
                 set: { mode in
@@ -259,8 +264,8 @@ private struct ServiceSettingsContent: View {
             if readMode == .selectedTags {
                 if tags.isEmpty {
                     Text("先选至少一个标签（当前库里还没有标签）。")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.orange)
+                        .font(MangoType.meta)
+                        .foregroundStyle(MangoTheme.warning)
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), alignment: .leading)],
                               alignment: .leading, spacing: 6) {
@@ -270,8 +275,8 @@ private struct ServiceSettingsContent: View {
                     }
                     if selectedTags.isEmpty {
                         Text("先选至少一个标签，否则开关禁用。")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.orange)
+                            .font(MangoType.meta)
+                            .foregroundStyle(MangoTheme.warning)
                     }
                 }
             }
@@ -289,16 +294,16 @@ private struct ServiceSettingsContent: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: active ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 10))
+                    .font(MangoType.micro)
                 Text(tag.name)
-                    .font(.system(size: 11))
+                    .font(MangoType.meta)
                     .lineLimit(1)
             }
-            .foregroundStyle(active ? Color.accentColor : Color.primary)
+            .foregroundStyle(active ? MangoTheme.accent : MangoTheme.textPrimary)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(
-                Capsule().fill(active ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05))
+                Capsule().fill(active ? MangoTheme.accentSoft : MangoTheme.hover)
             )
         }
         .buttonStyle(.plain)
@@ -307,34 +312,35 @@ private struct ServiceSettingsContent: View {
     // MARK: - 卡片 4：最近调用
 
     private var callsCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: MangoTheme.Spacing.space3) {
             HStack(alignment: .firstTextBaseline) {
                 SettingsCardHeader(title: "最近调用",
                                    detail: "最多显示最近 50 条，倒序；只在本页展示，不打断主工作台。")
                 Spacer()
                 Button("清空记录") { showClearConfirm = true }
                     .fixedSize()
+                    .tint(MangoTheme.danger)
                     .disabled(controller.calls.isEmpty)
             }
-            Divider()
+            MangoDivider()
             if controller.calls.isEmpty {
                 Text("暂无")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.textSecondary)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(controller.calls) { call in
                         callRow(call)
                         if call.id != controller.calls.last?.id {
-                            Divider().padding(.vertical, 6)
+                            MangoDivider().padding(.vertical, 6)
                         }
                     }
                 }
             }
-            Divider()
+            MangoDivider()
             Text("调用记录只存在本机 `~/.mangoy/service/calls.jsonl`，不记录访问口令。")
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textTertiary)
                 .textSelection(.enabled)
         }
         .settingsCard()
@@ -345,18 +351,18 @@ private struct ServiceSettingsContent: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Text(relativeTime(call.at))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(MangoType.meta.monospacedDigit())
+                    .foregroundStyle(MangoTheme.textSecondary)
                     .frame(width: 56, alignment: .leading)
                     .help(absoluteTime(call.at))
                 Text(call.client)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(MangoType.ui)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                badge(kindTitle(call.kind), color: .secondary)
+                badge(kindTitle(call.kind), color: MangoTheme.textTertiary)
                 Text(call.scope)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(MangoType.uiRegular)
+                    .foregroundStyle(MangoTheme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 6)
@@ -369,8 +375,8 @@ private struct ServiceSettingsContent: View {
                     }
                 } label: {
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                        .font(MangoType.micro)
+                        .foregroundStyle(MangoTheme.textSecondary)
                         .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
@@ -379,13 +385,13 @@ private struct ServiceSettingsContent: View {
             if isExpanded {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("查询：\(call.query ?? "（未记录）")")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.primary)
+                        .font(MangoType.uiRegular)
+                        .foregroundStyle(MangoTheme.textPrimary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("结果：\(call.detail ?? "—") · 耗时 \(call.durationMS) ms")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                        .font(MangoType.meta.monospacedDigit())
+                        .foregroundStyle(MangoTheme.textSecondary)
                         .textSelection(.enabled)
                 }
                 .padding(.top, 2)
@@ -396,7 +402,7 @@ private struct ServiceSettingsContent: View {
 
     private func badge(_ text: String, color: Color) -> some View {
         Text(text)
-            .font(.system(size: 10, weight: .medium))
+            .font(MangoType.micro)
             .foregroundStyle(color)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -424,10 +430,10 @@ private struct ServiceSettingsContent: View {
 
     private func outcomeColor(_ outcome: ServiceCall.Outcome) -> Color {
         switch outcome {
-        case .ok: return Color(nsColor: .systemGreen)
-        case .refused: return .orange
-        case .denied: return Color(nsColor: .systemRed)
-        case .failed: return Color(nsColor: .systemRed)
+        case .ok: return MangoTheme.success
+        case .refused: return MangoTheme.warning
+        case .denied: return MangoTheme.danger
+        case .failed: return MangoTheme.danger
         }
     }
 

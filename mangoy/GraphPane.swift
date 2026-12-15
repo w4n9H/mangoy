@@ -18,10 +18,10 @@ struct GraphPane: View {
     var body: some View {
         VStack(spacing: 0) {
             filterBar
-            Divider()
+            MangoDivider()
             graphArea
         }
-        .background(Color(nsColor: .textBackgroundColor))
+        .background(MangoTheme.canvasPaper)
         .onDeleteCommand { model.deleteGraphSelection() }
         .sheet(
             isPresented: Binding(
@@ -44,27 +44,30 @@ struct GraphPane: View {
         HStack(spacing: 10) {
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(MangoType.ui)
+                    .foregroundStyle(MangoTheme.textTertiary)
                 TextField("按标题过滤画布", text: Binding(
                     get: { model.graphQuery },
                     set: { model.setGraphQuery($0) }
                 ))
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(MangoType.body)
+                .foregroundStyle(MangoTheme.textPrimary)
                 if !model.graphQuery.isEmpty {
                     Button {
                         model.setGraphQuery("")
                     } label: {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 10))
+                        Image(systemName: "xmark.circle.fill").font(MangoType.meta)
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(MangoTheme.textMuted)
                 }
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.1)))
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(MangoTheme.inputWell))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
             .frame(width: 200)
 
             let options = model.tagOptions()
@@ -81,26 +84,27 @@ struct GraphPane: View {
             Spacer(minLength: 0)
 
             Text("\(model.graphSnapshot.nodes.count) 张画布 · \(explicitEdgeCount) 条关联")
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textTertiary)
+                .monospacedDigit()
                 .lineLimit(1)
 
             Button("重新排布") {
                 model.resetGraphLayout()
             }
             .buttonStyle(.plain)
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+            .font(MangoType.meta)
+            .foregroundStyle(MangoTheme.textSecondary)
             .help("清空拖拽位置，按确定性力导向重新排布")
 
             Button {
                 fitGraph()
             } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 11))
+                    .font(MangoType.ui)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(MangoTheme.textSecondary)
             .help("适应内容")
         }
         .padding(.horizontal, 16)
@@ -117,13 +121,18 @@ struct GraphPane: View {
             model.toggleGraphTag(tag.id)
         } label: {
             Text("\(tag.name) \(count)")
-                .font(.system(size: 10, weight: selected ? .medium : .regular))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
+                .font(MangoType.meta)
+                .monospacedDigit()
+                .padding(.horizontal, 8)
+                .frame(height: 22)
                 .background(
-                    Capsule().fill(selected ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.1))
+                    Capsule().fill(selected ? MangoTheme.accentSoft : MangoTheme.inputWell)
                 )
-                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                .overlay(
+                    Capsule().strokeBorder(selected ? MangoTheme.accent : Color.clear,
+                                           lineWidth: MangoTheme.Metric.hairline)
+                )
+                .foregroundStyle(selected ? MangoTheme.accentAction : MangoTheme.textSecondary)
         }
         .buttonStyle(.plain)
         .help(selected ? "点击取消标签过滤" : "只看带这个标签的画布")
@@ -330,29 +339,30 @@ struct GraphPane: View {
         let links = model.graphLinkCount(for: node.canvas)
         return VStack(spacing: 2) {
             Text(node.title)
-                .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                .font(MangoType.ui)
+                .foregroundStyle(selected ? MangoTheme.accentAction : MangoTheme.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Text("\(node.blockCount) 块 · \(links) 关联")
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
+                .font(MangoType.micro)
+                .foregroundStyle(MangoTheme.textTertiary)
+                .monospacedDigit()
                 .lineLimit(1)
         }
         .padding(.horizontal, 10)
         .frame(width: Self.nodeSize.width, height: Self.nodeSize.height)
         .background(
-            RoundedRectangle(cornerRadius: 10)
-                .fill(Color(nsColor: .controlBackgroundColor))
+            RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
+                .fill(MangoTheme.surface)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
                 .strokeBorder(
-                    selected ? Color.accentColor : Color.secondary.opacity(0.35),
-                    lineWidth: selected ? 2 : 1
+                    selected ? MangoTheme.accent : MangoTheme.border,
+                    lineWidth: selected ? 2 : MangoTheme.Metric.hairline
                 )
         )
-        .shadow(color: .black.opacity(selected ? 0.16 : 0.07), radius: selected ? 6 : 3, y: 2)
+        .shadow(color: MangoTheme.shadowFloat, radius: selected ? 8 : 4, y: 2)
         .scaleEffect(model.graphZoom)
         .opacity(dimmed ? 0.25 : 1)
         .contentShape(RoundedRectangle(cornerRadius: 10))
@@ -382,7 +392,8 @@ struct GraphPane: View {
                 let isSelected = selectedEdge?.id == edge.id
                 let touchesSelected = selectedNode != nil && (edge.from == selectedNode || edge.to == selectedNode)
                 let dim = selectedNode != nil && !touchesSelected && !isSelected
-                let color: Color = isSelected ? .accentColor : Color.secondary.opacity(dim ? 0.25 : 0.45)
+                let color: Color = isSelected ? MangoTheme.accent
+                    : MangoTheme.textMuted.opacity(dim ? 0.25 : 0.50)
                 let (start, end) = clippedEndpoints(a, b, half: half)
                 var path = Path()
                 path.move(to: start)
@@ -402,7 +413,8 @@ struct GraphPane: View {
                 let touchesSelected = selectedNode != nil && (edge.from == selectedNode || edge.to == selectedNode)
                 let dim = selectedNode != nil && !touchesSelected && !isSelected
                 let active = isSelected || touchesSelected
-                let color: Color = isSelected ? .accentColor : (dim ? Color.secondary.opacity(0.25) : Color.secondary.opacity(active ? 0.9 : 0.6))
+                let color: Color = isSelected ? MangoTheme.accent
+                    : MangoTheme.textMuted.opacity(dim ? 0.25 : (active ? 0.85 : 0.55))
                 let width: CGFloat = isSelected ? 2.4 : (active ? 1.8 : 1.2)
                 let (start, end) = clippedEndpoints(a, b, half: half)
 
@@ -505,20 +517,20 @@ struct GraphPane: View {
         } label: {
             HStack(spacing: 3) {
                 if isBidirectional {
-                    Image(systemName: "arrow.left.arrow.right").font(.system(size: 8))
+                    Image(systemName: "arrow.left.arrow.right").font(MangoType.micro)
                 }
-                Text(text).font(.system(size: 10))
+                Text(text).font(MangoType.micro)
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Capsule().fill(.regularMaterial))
+            .background(Capsule().fill(MangoTheme.surface))
             .overlay(
                 Capsule().strokeBorder(
-                    selected ? Color.accentColor : Color.secondary.opacity(edge.isExplicit ? 0.35 : 0.25),
-                    lineWidth: selected ? 1.5 : 0.5
+                    selected ? MangoTheme.accent : MangoTheme.border,
+                    lineWidth: selected ? 1.5 : MangoTheme.Metric.hairline
                 )
             )
-            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            .foregroundStyle(selected ? MangoTheme.accentAction : MangoTheme.textSecondary)
         }
         .buttonStyle(.plain)
         .opacity(dim ? 0.25 : 1)
@@ -540,25 +552,27 @@ struct GraphPane: View {
         if snapshot.nodes.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "circle.dashed")
-                    .font(.system(size: 22))
-                    .foregroundStyle(.tertiary)
+                    .font(MangoType.title)
+                    .foregroundStyle(MangoTheme.textTertiary)
                 if activeCanvases == 0 {
                     Text("还没有画布")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(MangoType.section)
+                        .foregroundStyle(MangoTheme.textPrimary)
                     Text("先新建一张画布，图谱会在这里长出来")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .font(MangoType.meta)
+                        .foregroundStyle(MangoTheme.textSecondary)
                 } else {
                     Text("没有符合条件的画布")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(MangoType.section)
+                        .foregroundStyle(MangoTheme.textPrimary)
                     Button("清除过滤") {
                         model.graphTag = nil
                         model.graphQuery = ""
                         model.refreshGraph(resetFit: true)
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.accentColor)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.accentAction)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -571,12 +585,15 @@ struct GraphPane: View {
 
     private func bottomHint(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+            .font(MangoType.meta)
+            .foregroundStyle(MangoTheme.textSecondary)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(.regularMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 0.5))
+            .background(Capsule().fill(MangoTheme.surface))
+            .overlay(Capsule().strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
+            .shadow(color: MangoTheme.shadowFloat,
+                    radius: MangoTheme.shadowFloatRadius,
+                    y: MangoTheme.shadowFloatY)
             .padding(.bottom, 16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .allowsHitTesting(false)
@@ -588,59 +605,65 @@ struct GraphPane: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(node.title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(MangoType.section)
+                    .foregroundStyle(MangoTheme.textPrimary)
                     .lineLimit(2)
                 Spacer(minLength: 0)
                 Button {
                     model.selectGraphNode(nil)
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.secondary)
+                        .font(MangoType.micro)
+                        .foregroundStyle(MangoTheme.textSecondary)
                 }
                 .buttonStyle(.plain)
             }
             Text("\(node.blockCount) 个内容块 · \(model.graphLinkCount(for: node.canvas)) 个关联画布")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textSecondary)
+                .monospacedDigit()
             if !node.tags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
                         ForEach(node.tags, id: \.self) { tag in
                             Text(tag)
-                                .font(.system(size: 10))
+                                .font(MangoType.micro)
                                 .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(Color.secondary.opacity(0.12)))
-                                .foregroundStyle(.secondary)
+                                .frame(height: 20)
+                                .background(Capsule().fill(MangoTheme.inputWell))
+                                .foregroundStyle(MangoTheme.textSecondary)
                         }
                     }
                 }
             }
             Text("最近编辑 \(Self.relative(node.updatedAt))")
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-            Divider()
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textTertiary)
+            MangoDivider()
             HStack(spacing: 8) {
                 Button("打开这张画布 →") {
                     model.openFromGraph(node.canvas)
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Color.accentColor)
+                .font(MangoType.ui)
+                .foregroundStyle(MangoTheme.accentAction)
                 Spacer(minLength: 0)
                 Button("关联到…") {
                     linkSource = node.canvas
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .font(MangoType.ui)
+                .foregroundStyle(MangoTheme.textSecondary)
             }
         }
         .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary, lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
+            .fill(MangoTheme.surface))
+        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
+            .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
+        .shadow(color: MangoTheme.shadowFloat,
+                radius: MangoTheme.shadowFloatRadius,
+                y: MangoTheme.shadowFloatY)
     }
 
     private static func relative(_ date: Date) -> String {
@@ -696,19 +719,22 @@ private struct CanvasLinkSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("把「\(sourceTitle)」关联到…")
-                .font(.system(size: 13, weight: .semibold))
+                .font(MangoType.section)
+                .foregroundStyle(MangoTheme.textPrimary)
 
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(MangoType.ui)
+                    .foregroundStyle(MangoTheme.textTertiary)
                 TextField("搜索画布标题", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12))
+                    .font(MangoType.body)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.1)))
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(MangoTheme.inputWell))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
 
             ScrollView {
                 LazyVStack(spacing: 2) {
@@ -718,22 +744,24 @@ private struct CanvasLinkSheet: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: target == canvas.id ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(target == canvas.id ? Color.accentColor : Color.secondary)
+                                    .font(MangoType.ui)
+                                    .foregroundStyle(target == canvas.id ? MangoTheme.accent : MangoTheme.textTertiary)
                                 Text(canvas.title)
-                                    .font(.system(size: 12))
+                                    .font(MangoType.body)
+                                    .foregroundStyle(MangoTheme.textPrimary)
                                     .lineLimit(1)
                                 Spacer(minLength: 0)
                                 Text("\(model.store.blocks(in: canvas.id).count) 块")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(.secondary)
+                                    .font(MangoType.meta)
+                                    .foregroundStyle(MangoTheme.textTertiary)
+                                    .monospacedDigit()
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(target == canvas.id ? Color.accentColor.opacity(0.14) : .clear)
+                                RoundedRectangle(cornerRadius: MangoTheme.Radius.md)
+                                    .fill(target == canvas.id ? MangoTheme.selected : .clear)
                             )
                             .contentShape(Rectangle())
                         }
@@ -741,8 +769,8 @@ private struct CanvasLinkSheet: View {
                     }
                     if candidates.isEmpty {
                         Text("没有可关联的画布（已排除自己与归档画布）")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                            .font(MangoType.meta)
+                            .foregroundStyle(MangoTheme.textSecondary)
                             .padding(.top, 16)
                     }
                 }
@@ -758,7 +786,7 @@ private struct CanvasLinkSheet: View {
 
             Toggle("双向关联", isOn: $bidirectional)
                 .toggleStyle(.checkbox)
-                .font(.system(size: 12))
+                .font(MangoType.body)
 
             HStack {
                 Spacer()

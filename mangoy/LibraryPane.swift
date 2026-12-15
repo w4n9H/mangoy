@@ -11,28 +11,37 @@ struct LibraryPane: View {
     @State private var pendingDelete: CanvasModel?
     @State private var renamingTag: Tag?
     @State private var tagRenameText = ""
+    @State private var hoveredCanvas: CanvasID?
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Text("画布")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(MangoType.title)
+                    .foregroundStyle(MangoTheme.textPrimary)
+                Text("\(model.store.canvases(includingArchived: true).count)")
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.textTertiary)
+                    .monospacedDigit()
                 Spacer()
                 Button {
                     model.newCanvas()
                 } label: {
                     Image(systemName: "plus")
+                        .font(MangoType.ui)
+                        .foregroundStyle(MangoTheme.textSecondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(RoundedRectangle(cornerRadius: MangoTheme.Radius.md))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .help("新建画布（⌘N）")
             }
+            .frame(height: 40)
             .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 6)
 
             searchField
-                .padding(.horizontal, 10)
-                .padding(.bottom, 6)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
 
             Picker("", selection: $showArchived) {
                 Text("全部").tag(false)
@@ -40,8 +49,9 @@ struct LibraryPane: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .padding(.horizontal, 10)
-            .padding(.bottom, 6)
+            .controlSize(.small)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
 
             // P4 §7：标签段（纯 UI 筛选，不写事件）
             let tagOptions = model.tagOptions()
@@ -49,13 +59,13 @@ struct LibraryPane: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Text("标签")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .font(MangoType.metaMedium)
+                            .foregroundStyle(MangoTheme.textTertiary)
                         if model.libraryTag != nil {
                             Button("全部") { model.libraryTag = nil }
                                 .buttonStyle(.plain)
-                                .font(.system(size: 10))
-                                .foregroundStyle(Color.accentColor)
+                                .font(MangoType.meta)
+                                .foregroundStyle(MangoTheme.accentAction)
                         }
                         Spacer(minLength: 0)
                     }
@@ -67,11 +77,13 @@ struct LibraryPane: View {
                         }
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 6)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
             }
 
-            Divider()
+            Rectangle()
+                .fill(MangoTheme.divider)
+                .frame(height: MangoTheme.Metric.hairline)
 
             ScrollView {
                 LazyVStack(spacing: 2) {
@@ -80,8 +92,8 @@ struct LibraryPane: View {
                     }
                     if visibleCanvases.isEmpty {
                         Text(search.isEmpty ? "还没有画布" : "没有匹配的画布")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                            .font(MangoType.uiRegular)
+                            .foregroundStyle(MangoTheme.textSecondary)
                             .padding(.top, 24)
                     }
                 }
@@ -90,36 +102,23 @@ struct LibraryPane: View {
 
             Spacer(minLength: 0)
 
-            Divider()
-            HStack(spacing: 6) {
-                Button {
+            Rectangle()
+                .fill(MangoTheme.divider)
+                .frame(height: MangoTheme.Metric.hairline)
+            HStack(spacing: 4) {
+                bottomTab("图谱", systemImage: "circle.dashed", active: model.mode == .graph) {
                     model.setMode(.graph)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "circle.dashed").font(.system(size: 11))
-                        Text("图谱").font(.system(size: 11))
-                    }
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(model.mode == .graph ? Color.accentColor : Color.secondary)
                 .help("知识图谱（⌃2）")
-                Spacer()
-                Button {
+                bottomTab("全局搜索", systemImage: "magnifyingglass", active: model.mode == .search) {
                     model.openGlobalSearch()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 11))
-                        Text("全局搜索").font(.system(size: 11))
-                    }
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(model.mode == .search ? Color.accentColor : Color.secondary)
                 .help("搜索所有画布（⌘⇧F）")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
         }
-        .background(.regularMaterial)
+        .background(MangoTheme.bgSidebar)
         .alert("重命名画布", isPresented: Binding(
             get: { renaming != nil },
             set: { if !$0 { renaming = nil } }
@@ -169,26 +168,46 @@ struct LibraryPane: View {
     // MARK: - 搜索
 
     private var searchField: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .font(MangoType.ui)
+                .foregroundStyle(MangoTheme.textTertiary)
             TextField("搜索标题或标签", text: $search)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(MangoType.body)
+                .foregroundStyle(MangoTheme.textPrimary)
             if !search.isEmpty {
                 Button {
                     search = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 10))
+                    Image(systemName: "xmark.circle.fill").font(MangoType.meta)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(MangoTheme.textMuted)
             }
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.1)))
+        .padding(.horizontal, 8)
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(MangoTheme.inputWell))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
+    }
+
+    private func bottomTab(_ title: String, systemImage: String, active: Bool,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: systemImage).font(MangoType.ui)
+                Text(title).font(MangoType.ui)
+            }
+            .foregroundStyle(active ? MangoTheme.accentAction : MangoTheme.textSecondary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.md)
+                .fill(active ? MangoTheme.selected : Color.clear))
+            .contentShape(RoundedRectangle(cornerRadius: MangoTheme.Radius.md))
+        }
+        .buttonStyle(.plain)
     }
 
     private func libraryTagChip(_ tag: Tag, count: Int) -> some View {
@@ -197,13 +216,18 @@ struct LibraryPane: View {
             model.libraryTag = selected ? nil : tag.id
         } label: {
             Text("\(tag.name) \(count)")
-                .font(.system(size: 10, weight: selected ? .medium : .regular))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
+                .font(MangoType.meta)
+                .monospacedDigit()
+                .padding(.horizontal, 8)
+                .frame(height: 22)
                 .background(
-                    Capsule().fill(selected ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.1))
+                    Capsule().fill(selected ? MangoTheme.accentSoft : MangoTheme.inputWell)
                 )
-                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                .overlay(
+                    Capsule().strokeBorder(selected ? MangoTheme.accent : Color.clear,
+                                           lineWidth: MangoTheme.Metric.hairline)
+                )
+                .foregroundStyle(selected ? MangoTheme.accentAction : MangoTheme.textSecondary)
         }
         .buttonStyle(.plain)
         .help(selected ? "点击取消标签筛选" : "只显示带这个标签的画布")
@@ -255,29 +279,42 @@ struct LibraryPane: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(canvas.title)
-                        .font(.system(size: 13))
+                        .font(MangoType.body)
+                        .foregroundStyle(MangoTheme.textPrimary)
                         .lineLimit(1)
                     if canvas.archived {
                         Image(systemName: "archivebox")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.tertiary)
+                            .font(MangoType.micro)
+                            .foregroundStyle(MangoTheme.textTertiary)
                     }
                     Spacer(minLength: 0)
                 }
                 Text("\(count) 个内容块 · \(Self.relative(canvas.updatedAt))")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.textTertiary)
+                    .monospacedDigit()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 6)
+            .padding(.vertical, 5)
             .padding(.horizontal, 8)
             .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(isSelected ? Color.accentColor.opacity(0.16) : .clear)
+                RoundedRectangle(cornerRadius: MangoTheme.Radius.md)
+                    .fill(isSelected ? MangoTheme.selected
+                          : (hoveredCanvas == canvas.id ? MangoTheme.hover : Color.clear))
             )
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(MangoTheme.accent)
+                        .frame(width: 3, height: 18)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            hoveredCanvas = hovering ? canvas.id : nil
+        }
         .contextMenu {
             Button("重命名…") {
                 renameText = canvas.title

@@ -28,18 +28,19 @@ struct AskResultView: View {
     private var idleView: some View {
         VStack(spacing: 8) {
             Image(systemName: "text.magnifyingglass")
-                .font(.system(size: 22))
-                .foregroundStyle(.tertiary)
+                .font(MangoType.title)
+                .foregroundStyle(MangoTheme.textTertiary)
             Text("问这个库")
-                .font(.system(size: 13, weight: .medium))
+                .font(MangoType.section)
+                .foregroundStyle(MangoTheme.textPrimary)
             Text("提问会检索全部可读画布的块正文，回答只依据库里的内容，并标出每一条来源 · 回答不会写入画布")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             Text("召回数、阈值、模型可在 设置 → 库内问答 调整")
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textTertiary)
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -54,11 +55,11 @@ struct AskResultView: View {
             ProgressView()
                 .controlSize(.small)
             Text(text)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .font(MangoType.body)
+                .foregroundStyle(MangoTheme.textSecondary)
             Spacer()
             Button("取消") { model.cancelAsk() }
-                .font(.system(size: 11))
+                .font(MangoType.meta)
                 .fixedSize()
         }
         .padding(.horizontal, 20)
@@ -69,28 +70,30 @@ struct AskResultView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.orange)
+                    .font(MangoType.ui)
+                    .foregroundStyle(MangoTheme.warning)
                 Text("提问没有完成")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(MangoType.section)
+                    .foregroundStyle(MangoTheme.textPrimary)
             }
             Text(message)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .font(MangoType.body)
+                .foregroundStyle(MangoTheme.textSecondary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Button("重试") { model.submitAsk() }
                     .fixedSize()
                 Text("输入已保留")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.textTertiary)
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.yellow.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.orange.opacity(0.28), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.md).fill(MangoTheme.warningSoft))
+        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.md)
+            .strokeBorder(MangoTheme.warning.opacity(0.28), lineWidth: MangoTheme.Metric.hairline))
         .padding(.horizontal, 20)
         .padding(.top, 16)
     }
@@ -124,8 +127,8 @@ struct AskResultView: View {
             text += " · 相关性筛选已关闭"
         }
         return Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+            .font(MangoType.meta)
+            .foregroundStyle(MangoTheme.textTertiary)
     }
 
     // MARK: - answered
@@ -133,8 +136,9 @@ struct AskResultView: View {
     @ViewBuilder
     private func answeredBody(_ answer: RAGAnswer) -> some View {
         Text(styledAnswer(answer))
-            .font(.system(size: 14))
-            .lineSpacing(4)
+            .font(MangoType.reading)
+            .foregroundStyle(MangoTheme.textPrimary)
+            .lineSpacing(MangoType.readingLineSpacing)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .environment(\.openURL, OpenURLAction { url in
@@ -173,7 +177,7 @@ struct AskResultView: View {
             let token = ns.substring(with: match.range)
             let number = Int(ns.substring(with: match.range(at: 1))) ?? 0
             var piece = AttributedString(token)
-            piece.foregroundColor = .accentColor
+            piece.foregroundColor = MangoTheme.accentAction
             piece.font = .system(size: 14, weight: .semibold)
             if answer.citations.contains(where: { $0.index == number }) {
                 piece.link = URL(string: "mangoy-citation://cite/\(number)")
@@ -191,15 +195,17 @@ struct AskResultView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.orange)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.warning)
                 Text("来源之间有冲突，未合并")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(MangoType.section)
+                    .foregroundStyle(MangoTheme.textPrimary)
             }
             ForEach(Array(conflicts.enumerated()), id: \.offset) { _, conflict in
                 HStack(alignment: .top, spacing: 6) {
                     Text(conflict.summary)
-                        .font(.system(size: 12))
+                        .font(MangoType.body)
+                        .foregroundStyle(MangoTheme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                     citationChips(conflict.citations, citations: citations)
                     Spacer(minLength: 0)
@@ -208,8 +214,9 @@ struct AskResultView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.yellow.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.orange.opacity(0.25), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.md).fill(MangoTheme.warningSoft))
+        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.md)
+            .strokeBorder(MangoTheme.warning.opacity(0.25), lineWidth: MangoTheme.Metric.hairline))
     }
 
     private func citationChips(_ numbers: [Int], citations: [Citation]) -> some View {
@@ -218,8 +225,8 @@ struct AskResultView: View {
                 if let citation = citations.first(where: { $0.index == number }) {
                     Button("[\(number)]") { open(citation) }
                         .buttonStyle(.plain)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
+                        .font(MangoType.metaMedium)
+                        .foregroundStyle(MangoTheme.accentAction)
                         .help("跳到来源块")
                 }
             }
@@ -229,7 +236,8 @@ struct AskResultView: View {
     private func citationList(_ citations: [Citation], question: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("来源")
-                .font(.system(size: 12, weight: .semibold))
+                .font(MangoType.section)
+                .foregroundStyle(MangoTheme.textPrimary)
             ForEach(citations, id: \.index) { citation in
                 citationRow(citation, question: question)
             }
@@ -244,25 +252,26 @@ struct AskResultView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 5) {
                         Text("[\(citation.index)]")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
+                            .font(MangoType.mono(11, weight: .semibold))
+                            .foregroundStyle(MangoTheme.accentAction)
                         Image(systemName: "rectangle.on.rectangle")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.tertiary)
+                            .font(MangoType.micro)
+                            .foregroundStyle(MangoTheme.textTertiary)
                         Text(citation.canvasTitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                            .font(MangoType.meta)
+                            .foregroundStyle(MangoTheme.textTertiary)
                             .lineLimit(1)
                         if let title = citation.blockTitle, !title.isEmpty {
                             Text("· \(title)")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
+                                .font(MangoType.meta)
+                                .foregroundStyle(MangoTheme.textTertiary)
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
                     Text(highlighted(citation.snippet, question: question))
-                        .font(.system(size: 13))
+                        .font(MangoType.body)
+                        .foregroundStyle(MangoTheme.textPrimary)
                         .lineLimit(3)
                         .multilineTextAlignment(.leading)
                 }
@@ -279,19 +288,22 @@ struct AskResultView: View {
         .padding(.vertical, 8)
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.md).fill(MangoTheme.surface))
+        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.md)
+            .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
     }
 
     private func sourceLine(_ source: CitationSource) -> some View {
         HStack(spacing: 6) {
             Text("来源：\(sourceSummary(source))")
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textTertiary)
                 .lineLimit(1)
             if let url = openableSourceURL(source) {
                 Button("打开来源") { NSWorkspace.shared.open(url) }
                     .buttonStyle(.link)
-                    .font(.system(size: 10))
+                    .font(MangoType.meta)
+                    .tint(MangoTheme.accentAction)
                     .fixedSize()
             }
             Spacer(minLength: 0)
@@ -326,12 +338,13 @@ struct AskResultView: View {
         }
         return HStack(spacing: 10) {
             Text(parts.joined(separator: " · "))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textTertiary)
+                .monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button("复制回答") { copyAnswer(answer) }
-                .font(.system(size: 11))
+                .font(MangoType.meta)
                 .fixedSize()
         }
         .padding(.top, 2)
@@ -359,9 +372,12 @@ struct AskResultView: View {
     @ViewBuilder
     private func refusedBody(_ answer: RAGAnswer) -> some View {
         Text("没有足够依据")
-            .font(.system(size: 15, weight: .semibold))
+            .font(MangoType.title)
+            .foregroundStyle(MangoTheme.textPrimary)
         Text(answer.answer)
-            .font(.system(size: 14))
+            .font(MangoType.reading)
+            .foregroundStyle(MangoTheme.textSecondary)
+            .lineSpacing(MangoType.readingLineSpacing)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
 
@@ -370,10 +386,11 @@ struct AskResultView: View {
         if !answer.nearby.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text("找到的相近内容（未生成回答）")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(MangoType.section)
+                    .foregroundStyle(MangoTheme.textPrimary)
                 Text("以下为原文片段，未生成回答")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.orange)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.textTertiary)
                 ForEach(answer.nearby, id: \.index) { item in
                     nearbyRow(item, question: answer.question)
                 }
@@ -382,8 +399,9 @@ struct AskResultView: View {
 
         if let gate = answer.gate {
             Text("相关性筛选：\(gate.judged) 段候选中保留 \(gate.kept) 段 · 阈值 \(gate.threshold)")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textTertiary)
+                .monospacedDigit()
         }
     }
 
@@ -392,23 +410,25 @@ struct AskResultView: View {
         VStack(alignment: .leading, spacing: 5) {
             if answer.reason == .noHits {
                 Text("· 可放宽读取范围、去掉标签筛选，或换个问法")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.textSecondary)
             } else {
                 Text("· \(RAGCopy.followUpHint)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.textSecondary)
             }
             if let tag = model.searchTag, let name = model.store.state.tags[tag]?.name {
                 Button("去掉标签「\(name)」筛选") { model.toggleSearchTag(tag) }
                     .buttonStyle(.link)
-                    .font(.system(size: 11))
+                    .font(MangoType.meta)
+                    .tint(MangoTheme.accentAction)
                     .fixedSize()
             }
             if !model.searchIncludeArchived {
                 Button("把归档画布也纳入") { model.setSearchIncludeArchived(true) }
                     .buttonStyle(.link)
-                    .font(.system(size: 11))
+                    .font(MangoType.meta)
+                    .tint(MangoTheme.accentAction)
                     .fixedSize()
             }
         }
@@ -421,32 +441,35 @@ struct AskResultView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Text("[\(citation.index)]")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .font(MangoType.mono(10, weight: .semibold))
+                        .foregroundStyle(MangoTheme.textSecondary)
                     Image(systemName: "rectangle.on.rectangle")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.tertiary)
+                        .font(MangoType.micro)
+                        .foregroundStyle(MangoTheme.textTertiary)
                     Text(citation.canvasTitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .font(MangoType.meta)
+                        .foregroundStyle(MangoTheme.textTertiary)
                         .lineLimit(1)
                     if let title = citation.blockTitle, !title.isEmpty {
                         Text("· \(title)")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                            .font(MangoType.meta)
+                            .foregroundStyle(MangoTheme.textTertiary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }
                 Text(highlighted(citation.snippet, question: question))
-                    .font(.system(size: 13))
+                    .font(MangoType.body)
+                    .foregroundStyle(MangoTheme.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
             }
             .padding(.vertical, 7)
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.06)))
+            .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.md).fill(MangoTheme.surface))
+            .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.md)
+                .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -501,7 +524,7 @@ struct AskResultView: View {
             }
             var piece = AttributedString(ns.substring(with: range))
             piece.font = .system(size: 13, weight: .semibold)
-            piece.foregroundColor = .accentColor
+            piece.foregroundColor = MangoTheme.accentAction
             out += piece
             cursor = range.location + range.length
         }

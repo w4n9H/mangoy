@@ -20,8 +20,8 @@ struct RelationLayer: View {
                     let start = borderPoint(of: from, toward: center(of: to))
                     let end = borderPoint(of: to, toward: center(of: from))
                     let selected = model.selectedRelation == relation.id
-                    let color = selected ? Color.accentColor : Color.secondary.opacity(0.5)
-                    let width: CGFloat = selected ? 2 : 1
+                    let color = selected ? MangoTheme.accent : MangoTheme.textMuted.opacity(0.55)
+                    let width: CGFloat = selected ? 1.8 : 1.2
 
                     var line = Path()
                     line.move(to: start)
@@ -44,7 +44,7 @@ struct RelationLayer: View {
                     preview.addLine(to: target)
                     context.stroke(
                         preview,
-                        with: .color(Color.accentColor),
+                        with: .color(MangoTheme.accent),
                         style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
                     )
                 }
@@ -133,20 +133,21 @@ struct RelationLayer: View {
         } label: {
             HStack(spacing: 3) {
                 if relation.bidirectional {
-                    Image(systemName: "arrow.left.arrow.right").font(.system(size: 8))
+                    Image(systemName: "arrow.left.arrow.right").font(MangoType.micro)
                 }
                 Text(RelationLabelText.short(relation.label))
-                    .font(.system(size: 10))
+                    .font(MangoType.micro)
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(
-                Capsule().fill(.regularMaterial)
+                Capsule().fill(MangoTheme.surface)
             )
             .overlay(
-                Capsule().strokeBorder(selected ? Color.accentColor : Color.secondary.opacity(0.35), lineWidth: selected ? 1.5 : 0.5)
+                Capsule().strokeBorder(selected ? MangoTheme.accent : MangoTheme.border,
+                                       lineWidth: selected ? 1.5 : MangoTheme.Metric.hairline)
             )
-            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            .foregroundStyle(selected ? MangoTheme.accentAction : MangoTheme.textSecondary)
         }
         .buttonStyle(.plain)
         .contextMenu {

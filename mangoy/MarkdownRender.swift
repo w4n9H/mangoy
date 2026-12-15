@@ -154,7 +154,7 @@ struct MarkdownBlocksView: View {
         if let checked = item.checked {
             Image(systemName: checked ? "checkmark.square.fill" : "square")
                 .font(.system(size: size * 0.85))
-                .foregroundStyle(checked ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                .foregroundStyle(checked ? AnyShapeStyle(MangoTheme.accent) : AnyShapeStyle(MangoTheme.textSecondary))
         } else {
             Circle()
                 .fill(Color.secondary.opacity(0.6))
@@ -211,7 +211,7 @@ enum MarkdownRender {
         case .link(let text, _):
             // P1 只渲染样式、不跳转：跳外链是对外动作，得单独设计（§7.8）
             var run = attributed(text, size: size)
-            run.foregroundColor = .accentColor
+            run.foregroundColor = MangoTheme.accentAction
             run.underlineStyle = .single
             return run
 

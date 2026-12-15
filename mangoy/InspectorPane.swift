@@ -7,34 +7,58 @@ import MangoYCore
 /// 历史按画布落盘（`AgentTraceStore`），重开画布仍能回看每一轮。
 /// 画布信息、选中、标签不在这儿；块外观收进块上的 ⋯ 菜单（`BlockAppearancePopover`）。
 struct InspectorPane: View {
+    @EnvironmentObject private var model: WorkspaceModel
     @EnvironmentObject private var session: AgentSession
 
     private var turns: [AgentTurn] { session.displayTurns }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            header
             if turns.isEmpty {
                 emptyState
             } else {
                 turnList
-                Divider()
+                MangoDivider()
                 footer
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 10)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.ultraThinMaterial)
+        .background(MangoTheme.bgSidebar)
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Text("对话")
+                .font(MangoType.section)
+                .foregroundStyle(MangoTheme.textPrimary)
+            Spacer()
+            Button {
+                withAnimation(MangoTheme.Motion.fast) { model.inspectorVisible.toggle() }
+            } label: {
+                Image(systemName: "sidebar.right")
+                    .font(MangoType.ui)
+                    .foregroundStyle(MangoTheme.textSecondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(RoundedRectangle(cornerRadius: MangoTheme.Radius.md))
+            }
+            .buttonStyle(.plain)
+            .help("收起右栏（⌥⌘I）")
+        }
+        .frame(height: 40)
+        .padding(.horizontal, 12)
     }
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("还没有对话")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .font(MangoType.body)
+                .foregroundStyle(MangoTheme.textSecondary)
             Text("生成或改这张画布时，你的那句话、它想了什么、调了什么工具、最后说了什么，会按轮留在这里。")
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(12)
@@ -55,7 +79,7 @@ struct InspectorPane: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .onChange(of: session.displayEntries) {
-                withAnimation(.easeOut(duration: 0.15)) {
+                withAnimation(MangoTheme.Motion.fast) {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
             }
@@ -65,16 +89,16 @@ struct InspectorPane: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("合计 \(String(format: "%.1f", session.elapsed))s · in \(session.usage.promptTokens) / out \(session.usage.completionTokens)")
-                .font(.system(size: 10).monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(MangoType.mono(10))
+                .foregroundStyle(MangoTheme.textTertiary)
             Text("≈ ¥\(String(format: "%.3f", session.costYuan))" + (session.usage.cachedPromptTokens > 0 ? " · 缓存命中 \(session.usage.cachedPromptTokens)" : ""))
-                .font(.system(size: 10).monospacedDigit())
-                .foregroundStyle(.tertiary)
+                .font(MangoType.mono(10))
+                .foregroundStyle(MangoTheme.textMuted)
             // P3 §6.3：对话没存下来不只在 debug 日志里说
             if let error = session.traceWriteError {
                 Text(error)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.orange)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -94,17 +118,18 @@ private struct TurnView: View {
             if let input = turn.input {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("你")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .font(MangoType.micro)
+                        .foregroundStyle(MangoTheme.textTertiary)
                     Text(input.summary)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.primary)
+                        .font(MangoType.body)
+                        .foregroundStyle(MangoTheme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.1)))
+                        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
+                            .fill(MangoTheme.userBubble))
                 }
             }
 
@@ -112,8 +137,8 @@ private struct TurnView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 5) {
                         Text("MangoY")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .font(MangoType.micro)
+                            .foregroundStyle(MangoTheme.textTertiary)
                         if turn.isRunning {
                             ProgressView().controlSize(.mini)
                         }
@@ -126,7 +151,7 @@ private struct TurnView: View {
                     ForEach(turn.outputs) { OutputView(entry: $0) }
                     if let label = turn.outcome?.label {
                         Text(label)
-                            .font(.system(size: 9.5, weight: .medium))
+                            .font(MangoType.micro)
                             .foregroundStyle(badgeColor)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -149,8 +174,8 @@ private struct TurnView: View {
                 session.run(input, model: model)
             }
             .buttonStyle(.borderless)
-            .font(.system(size: 10))
-            .foregroundStyle(Color.accentColor)
+            .font(MangoType.meta)
+            .foregroundStyle(MangoTheme.accentAction)
             .disabled(session.isRunning)
         }
     }
@@ -171,21 +196,21 @@ private struct TurnView: View {
                         _ = model.undo(changeSet: cs, canvas: canvas)
                     }
                     .buttonStyle(.borderless)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(MangoTheme.accentAction)
                     .disabled(session.isRunning || model.agentRunning)
                 } else {
                     Text("\(turn.actionCount) 个动作")
                 }
             }
-            .font(.system(size: 10))
-            .foregroundStyle(.tertiary)
+            .font(MangoType.meta)
+            .foregroundStyle(MangoTheme.textTertiary)
         }
     }
 
     private var badgeColor: Color {
         switch turn.outcome {
-        case .failed, .interrupted: return .orange
-        default: return .secondary
+        case .failed, .interrupted: return MangoTheme.warning
+        default: return MangoTheme.textSecondary
         }
     }
 }
@@ -197,8 +222,8 @@ private struct OutputView: View {
     var body: some View {
         if entry.status == .failed {
             Text(entry.summary)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.orange)
+                .font(MangoType.uiRegular)
+                .foregroundStyle(MangoTheme.warning)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -234,16 +259,16 @@ private struct TraceRow: View {
 
     private var barColor: Color {
         switch entry.status {
-        case .failed: return .orange.opacity(0.55)
-        case .running: return .accentColor.opacity(0.55)
-        case .ok: return .secondary.opacity(0.22)
+        case .failed: return MangoTheme.warning
+        case .running: return MangoTheme.accent
+        case .ok: return MangoTheme.textMuted.opacity(0.4)
         }
     }
 
     private var rowHeader: some View {
         Button {
             guard entry.isExpandable else { return }
-            withAnimation(.easeInOut(duration: 0.12)) { expanded.toggle() }
+            withAnimation(MangoTheme.Motion.fast) { expanded.toggle() }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Group {
@@ -251,7 +276,7 @@ private struct TraceRow: View {
                         ProgressView().controlSize(.mini)
                     } else if entry.isExpandable {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 8, weight: .semibold))
+                            .font(MangoType.micro)
                     } else {
                         Color.clear.frame(width: 8, height: 8)
                     }
@@ -259,22 +284,22 @@ private struct TraceRow: View {
                 .frame(width: 10, alignment: .leading)
 
                 Text(entry.title)
-                    .font(.system(size: 11, weight: entry.kind == .tool ? .medium : .regular))
+                    .font(entry.kind == .tool ? MangoType.metaMedium : MangoType.meta)
                     .foregroundStyle(titleColor)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                 if !entry.summary.isEmpty {
                     Text(entry.summary)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .font(MangoType.meta)
+                        .foregroundStyle(MangoTheme.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
                 Spacer(minLength: 4)
                 if let duration = entry.durationText {
                     Text(duration)
-                        .font(.system(size: 10).monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                        .font(MangoType.meta.monospacedDigit())
+                        .foregroundStyle(MangoTheme.textTertiary)
                         .layoutPriority(1)
                 }
             }
@@ -285,17 +310,18 @@ private struct TraceRow: View {
     }
 
     private var titleColor: AnyShapeStyle {
-        entry.status == .failed ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary)
+        entry.status == .failed ? AnyShapeStyle(MangoTheme.warning) : AnyShapeStyle(MangoTheme.textPrimary)
     }
 
     private var detailBox: some View {
         Text(entry.detail)
-            .font(.system(size: 10.5))
-            .foregroundStyle(.secondary)
+            .font(MangoType.meta)
+            .foregroundStyle(MangoTheme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.sm)
+                .fill(MangoTheme.surfaceRaised))
     }
 }

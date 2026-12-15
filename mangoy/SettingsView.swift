@@ -18,22 +18,61 @@ struct SettingsView: View {
     /// 非可选：`List` 的可选 selection 会在「再点一次当前行」时被置 nil（空态），
     /// 而设置窗永远得有一页 —— 所以在这里把 nil 吃掉，不让它透传。
     @State private var category: SettingsCategory = SettingsCategory.initial
+    @State private var hoveredCategory: SettingsCategory?
 
     var body: some View {
         HStack(spacing: 0) {
-            List(SettingsCategory.allCases,
-                 selection: Binding<SettingsCategory?>(get: { category },
-                                                       set: { if let picked = $0 { category = picked } })) { item in
-                Label(item.title, systemImage: item.icon)
-                    .tag(item)
+            // 左列用与工作台左栏同款的自绘行（`selected` 柔底 + 3pt accent 竖条），
+            // 不吃 List 的系统实心高亮 —— 浅 / 深色下和主窗口保持同一套选中语言。
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(SettingsCategory.allCases) { item in
+                        let active = category == item
+                        Button {
+                            category = item
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: item.icon)
+                                    .font(MangoType.ui)
+                                    .frame(width: 18)
+                                Text(item.title)
+                                    .font(active ? MangoType.ui : MangoType.body)
+                                Spacer(minLength: 0)
+                            }
+                            .foregroundStyle(active ? MangoTheme.accentAction : MangoTheme.textSecondary)
+                            .padding(.horizontal, 10)
+                            .frame(height: 34)
+                            .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.md)
+                                .fill(active ? MangoTheme.selected
+                                      : (hoveredCategory == item ? MangoTheme.hover : Color.clear)))
+                            .overlay(alignment: .leading) {
+                                if active {
+                                    RoundedRectangle(cornerRadius: 1.5)
+                                        .fill(MangoTheme.accent)
+                                        .frame(width: 3, height: 16)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { hovering in
+                            hoveredCategory = hovering ? item : nil
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 12)
             }
-            .listStyle(.sidebar)
-            .frame(width: 176)
+            .frame(width: MangoTheme.Metric.settingsSidebarWidth)
+            .background(MangoTheme.bgSidebar)
 
-            Divider()
+            Rectangle()
+                .fill(MangoTheme.divider)
+                .frame(width: MangoTheme.Metric.hairline)
+                .frame(maxHeight: .infinity)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: MangoTheme.Metric.settingsCardSpacing) {
                     switch category {
                     case .general: GeneralSettingsPage()
                     case .model: AgentSettingsPage()
@@ -43,11 +82,14 @@ struct SettingsView: View {
                     case .about: AboutSettingsPage()
                     }
                 }
-                .padding(20)
+                .padding(MangoTheme.Metric.settingsPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .background(MangoTheme.bgBase)
         }
-        .frame(width: 800, height: 400)
+        .frame(width: MangoTheme.Metric.settingsWindowWidth,
+               height: MangoTheme.Metric.settingsWindowHeight)
+        .tint(MangoTheme.accent)
         .onAppear {
             // SwiftUI `Settings` 场景的窗题是「<App 名> Settings」，本 App 没有本地化表 ⇒
             // 中文界面里只剩一个英文词。判据用 SwiftUI 自己的窗口 identifier（实测
@@ -55,6 +97,19 @@ struct SettingsView: View {
             DispatchQueue.main.async {
                 for window in NSApp.windows where window.identifier?.rawValue.contains("Settings") == true {
                     window.title = "设置"
+                    // P6.1a：窗从旧的 800×400 变大后仍沿用上次的右下角原点，会偏出屏幕中线；
+                    // 每次打开都按目标尺寸摆到主屏可见区正中（设计稿 900×680，最小 780×520）。
+                    window.contentMinSize = NSSize(width: 780, height: 520)
+                    let content = NSRect(x: 0, y: 0,
+                                         width: MangoTheme.Metric.settingsWindowWidth,
+                                         height: MangoTheme.Metric.settingsWindowHeight)
+                    let size = window.frameRect(forContentRect: content).size
+                    if let screen = window.screen ?? NSScreen.main {
+                        let vf = screen.visibleFrame
+                        let origin = NSPoint(x: vf.midX - size.width / 2,
+                                             y: vf.midY - size.height / 2)
+                        window.setFrame(NSRect(origin: origin, size: size), display: true)
+                    }
                 }
             }
         }
@@ -112,7 +167,7 @@ private struct GeneralSettingsPage: View {
     @AppStorage(CanvasViewOptions.autoFitKey) private var autoFit = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: MangoTheme.Metric.settingsCardSpacing) {
             // 一张卡只放一行时**不要**再写卡片头 —— 那会变成「外观 / 外观」两行同一个词。
             // MangoX 的外观卡就是这么写的：行标题即卡片标题，说明挂在行上。
             settingsRow(title: "外观",
@@ -246,16 +301,16 @@ private struct DataSettingsPage: View {
     private var root: URL { PersistenceConfig.standard.logRoot }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: MangoTheme.Metric.settingsCardSpacing) {
+            VStack(alignment: .leading, spacing: MangoTheme.Spacing.space3) {
                 SettingsCardHeader(title: "画布库",
                                    detail: "事件流是唯一真相（append-only）；SQLite 只是投影，删掉还能从事件流重建。")
-                Divider()
+                MangoDivider()
                 settingsRow(title: "位置", detail: "画布、事件流与投影库都在这一个目录里。") {
                     HStack(spacing: 8) {
                         Text(root.path)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .font(MangoType.mono(12))
+                            .foregroundStyle(MangoTheme.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
@@ -267,19 +322,19 @@ private struct DataSettingsPage: View {
                         .fixedSize()
                     }
                 }
-                Divider()
+                MangoDivider()
                 settingsRow(title: "规模", detail: "块数与事件条数是当前库里的实际数量（含归档画布）。") {
                     Text(statsText)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .font(MangoType.meta)
+                        .foregroundStyle(MangoTheme.textSecondary)
                         .monospacedDigit()
                 }
             }
             .settingsCard()
 
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: MangoTheme.Spacing.space3) {
                 SettingsCardHeader(title: "说明", detail: nil)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: MangoTheme.Spacing.space1) {
                     note("撤销/重做也是事件（`undo(target:)`），不做「把日志改回去」，所以事件条数只增不减。")
                     note("撤销深度 \(CanvasDefaults.undoDepth) 步；块上限 \(CanvasDefaults.blockLimit) 块/画布。")
                     note("测试或多套数据时可以设 `MANGOY_HOME` 指到临时目录，不必动这份库。")
@@ -311,8 +366,8 @@ private struct DataSettingsPage: View {
 
     private func note(_ text: LocalizedStringKey) -> some View {
         Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+            .font(MangoType.meta)
+            .foregroundStyle(MangoTheme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -327,18 +382,18 @@ private struct AboutSettingsPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: MangoTheme.Metric.settingsCardSpacing) {
+            VStack(alignment: .leading, spacing: MangoTheme.Spacing.space3) {
                 SettingsCardHeader(title: "MangoY", detail: "有限画布上的知识现场：一句话 → 一张可编辑的图。")
-                Divider()
+                MangoDivider()
                 settingsRow(title: "版本", detail: "本机安装的这一份。") {
                     Text(version)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .font(MangoType.meta)
+                        .foregroundStyle(MangoTheme.textSecondary)
                         .monospacedDigit()
                         .textSelection(.enabled)
                 }
-                Divider()
+                MangoDivider()
                 settingsRow(title: "仓库", detail: "源码与变更记录。") {
                     Button("github.com/w4n9H/mangoy") {
                         if let url = URL(string: "https://github.com/w4n9H/mangoy") {
@@ -350,75 +405,14 @@ private struct AboutSettingsPage: View {
             }
             .settingsCard()
 
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: MangoTheme.Spacing.space3) {
                 SettingsCardHeader(title: "说明", detail: nil)
                 Text("数据全部在本机：`~/.mangoy` 一个目录，不联网同步、不采集使用数据。只有你主动用 Agent 时，查询文本与网页地址才会发给 api.deepseek.com。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .settingsCard()
         }
-    }
-}
-
-// MARK: - 共用的卡片与行（度量抄 MangoX）
-
-struct SettingsCardHeader: View {
-    let title: LocalizedStringKey
-    let detail: LocalizedStringKey?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.system(size: 13, weight: .semibold))
-            if let detail {
-                Text(detail)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}
-
-struct SettingsRow<Control: View>: View {
-    let title: LocalizedStringKey
-    let detail: LocalizedStringKey
-    /// 闭包而不是现成视图 —— `@ViewBuilder` 只能挂在闭包属性上（写成 `var control: Control`
-    /// 时 memberwise init 收发成视图，调用点的尾闭包语法直接编不过）。
-    @ViewBuilder var control: () -> Control
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                Text(detail)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            control()
-        }
-    }
-}
-
-extension View {
-    /// 用法与原 `SettingsRow.swift` 一字不差，调用点不用改。
-    func settingsRow<Control: View>(title: LocalizedStringKey,
-                                    detail: LocalizedStringKey,
-                                    @ViewBuilder control: @escaping () -> Control) -> some View {
-        SettingsRow(title: title, detail: detail, control: control)
-    }
-
-    /// padding 16 / 圆角 10 / 1px 描边 —— 抄 `SettingsView.settingsCard()` 的度量。
-    func settingsCard() -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        return padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(shape.fill(Color(nsColor: .textBackgroundColor)))
-            .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
     }
 }

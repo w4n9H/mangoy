@@ -16,7 +16,7 @@ struct AgentSettingsPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: MangoTheme.Metric.settingsCardSpacing) {
             keyCard
             notesCard
         }
@@ -25,19 +25,24 @@ struct AgentSettingsPage: View {
     // MARK: - 卡片 1：key + 连通性
 
     private var keyCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: MangoTheme.Spacing.space3) {
             SettingsCardHeader(title: "DeepSeek",
                                detail: "画布上那一句话用的就是它 —— 规划、检索、成稿三个请求都发到 api.deepseek.com。")
 
-            Divider()
+            MangoDivider()
 
             settingsRow(title: "API Key",
                         detail: "在 platform.deepseek.com 生成。只进系统钥匙串，不落盘、不进日志。") {
                 HStack(spacing: 8) {
                     SecureField("sk-…", text: $state.keyDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12))
-                        .frame(width: 200)
+                        .textFieldStyle(.plain)
+                        .font(MangoType.body)
+                        .padding(.horizontal, MangoTheme.Spacing.space2)
+                        .frame(width: 200, height: MangoTheme.Metric.controlHeight)
+                        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.sm, style: .continuous)
+                            .fill(MangoTheme.inputWell))
+                        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.sm, style: .continuous)
+                            .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
                         .onSubmit { state.save() }
                     // ⚠️ `.fixedSize()` 不是装饰：这一行内容宽超过卡片时，SwiftUI 先压 `Text`
                     //    —— 按钮标题会被压成 0 宽，只剩两个空白胶囊（实测）。MangoX 每个也这么写。
@@ -50,7 +55,7 @@ struct AgentSettingsPage: View {
                 }
             }
 
-            Divider()
+            MangoDivider()
 
             HStack(alignment: .top, spacing: 8) {
                 Circle()
@@ -58,8 +63,8 @@ struct AgentSettingsPage: View {
                     .frame(width: 6, height: 6)
                     .padding(.top, 5)
                 Text(state.status.text)
-                    .font(.system(size: 11))
-                    .foregroundStyle(state.status.kind == .error ? Color.red : .secondary)
+                    .font(MangoType.meta)
+                    .foregroundStyle(state.status.kind == .error ? MangoTheme.danger : MangoTheme.textSecondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     // 两行高的地板：错误文案比「还没配 key」长，没有它整窗会跳高 15pt。
@@ -75,9 +80,9 @@ struct AgentSettingsPage: View {
     // MARK: - 卡片 2：脚注
 
     private var notesCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: MangoTheme.Spacing.space3) {
             SettingsCardHeader(title: "说明", detail: nil)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: MangoTheme.Spacing.space1) {
                 note("模型与思考强度在画布下方的输入条上选（P2.5 与输入条一起开放）。")
                 note("查询文本与网页地址会发给 api.deepseek.com；读回的原文只存本地。")
                 note("钥匙串条目 cn.mangoy.secrets 按命名空间合并，不碰 MangoX 的 com.mangox.vault。")
@@ -88,8 +93,8 @@ struct AgentSettingsPage: View {
 
     private func note(_ text: LocalizedStringKey) -> some View {
         Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+            .font(MangoType.meta)
+            .foregroundStyle(MangoTheme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -102,10 +107,10 @@ final class DeepSeekSettingsModel: ObservableObject {
 
             var color: Color {
                 switch self {
-                case .idle: .secondary
-                case .ok: Color(nsColor: .systemGreen)
-                case .error: Color(nsColor: .systemRed)
-                case .busy: Color(nsColor: .systemOrange)
+                case .idle: MangoTheme.textTertiary
+                case .ok: MangoTheme.success
+                case .error: MangoTheme.danger
+                case .busy: MangoTheme.warning
                 }
             }
         }

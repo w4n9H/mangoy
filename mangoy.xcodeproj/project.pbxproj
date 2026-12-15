@@ -30,6 +30,9 @@
 		A10000000000000000000065 /* RAGSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000064 /* RAGSettingsPage.swift */; };
 		A10000000000000000000067 /* LocalServiceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000066 /* LocalServiceController.swift */; };
 		A10000000000000000000069 /* ServiceSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000068 /* ServiceSettingsPage.swift */; };
+		A10000000000000000000073 /* MangoTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000070 /* MangoTheme.swift */; };
+		A10000000000000000000074 /* MangoType.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000071 /* MangoType.swift */; };
+		A10000000000000000000075 /* MangoComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000072 /* MangoComponents.swift */; };
 		A10000000000000000000022 /* MangoYCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000021 /* MangoYCore */; };
 /* End PBXBuildFile section */
 
@@ -57,6 +60,9 @@
 		A10000000000000000000064 /* RAGSettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RAGSettingsPage.swift; sourceTree = "<group>"; };
 		A10000000000000000000066 /* LocalServiceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalServiceController.swift; sourceTree = "<group>"; };
 		A10000000000000000000068 /* ServiceSettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceSettingsPage.swift; sourceTree = "<group>"; };
+		A10000000000000000000070 /* MangoTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangoTheme.swift; sourceTree = "<group>"; };
+		A10000000000000000000071 /* MangoType.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangoType.swift; sourceTree = "<group>"; };
+		A10000000000000000000072 /* MangoComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MangoComponents.swift; sourceTree = "<group>"; };
 		A10000000000000000000008 /* mangoy.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = mangoy.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -114,8 +120,19 @@
 				A10000000000000000000064 /* RAGSettingsPage.swift */,
 				A10000000000000000000066 /* LocalServiceController.swift */,
 				A10000000000000000000068 /* ServiceSettingsPage.swift */,
+				A10000000000000000000076 /* Theme */,
 			);
 			path = mangoy;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000076 /* Theme */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000070 /* MangoTheme.swift */,
+				A10000000000000000000071 /* MangoType.swift */,
+				A10000000000000000000072 /* MangoComponents.swift */,
+			);
+			path = Theme;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -217,6 +234,9 @@
 				A10000000000000000000065 /* RAGSettingsPage.swift in Sources */,
 				A10000000000000000000067 /* LocalServiceController.swift in Sources */,
 				A10000000000000000000069 /* ServiceSettingsPage.swift in Sources */,
+				A10000000000000000000073 /* MangoTheme.swift in Sources */,
+				A10000000000000000000074 /* MangoType.swift in Sources */,
+				A10000000000000000000075 /* MangoComponents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

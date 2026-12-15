@@ -11,8 +11,8 @@ struct BlockAppearancePopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("外观")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+                .font(MangoType.metaMedium)
+                .foregroundStyle(MangoTheme.textTertiary)
 
             HStack(spacing: 4) {
                 ForEach(BlockShape.allCases, id: \.self) { shape in
@@ -68,13 +68,13 @@ struct BlockAppearancePopover: View {
     private func shapeButton(_ shape: BlockShape, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: shapeSymbol(shape))
-                .font(.system(size: 12))
+                .font(MangoType.ui)
                 .frame(width: 26, height: 22)
                 .background(
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(selected ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.08))
+                    RoundedRectangle(cornerRadius: MangoTheme.Radius.sm)
+                        .fill(selected ? MangoTheme.accentSoft : MangoTheme.inputWell)
                 )
-                .foregroundStyle(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                .foregroundStyle(selected ? AnyShapeStyle(MangoTheme.accentAction) : AnyShapeStyle(MangoTheme.textSecondary))
         }
         .buttonStyle(.plain)
         .help(shapeName(shape))
@@ -90,9 +90,9 @@ struct BlockAppearancePopover: View {
                 .frame(width: 17, height: 17)
                 .overlay(
                     Circle().strokeBorder(
-                        selected ? Color.accentColor : Color.clear,
-                        lineWidth: 1.5
-                    ).padding(-2)
+                        selected ? MangoTheme.accent : Color.clear,
+                        lineWidth: 2
+                    ).padding(-3)
                 )
         }
         .buttonStyle(.plain)
@@ -102,13 +102,13 @@ struct BlockAppearancePopover: View {
     private func alignButton(_ align: BlockAlign, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: alignSymbol(align))
-                .font(.system(size: 11))
+                .font(MangoType.meta)
                 .frame(width: 22, height: 20)
                 .background(
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(selected ? Color.accentColor.opacity(0.18) : Color.clear)
+                    RoundedRectangle(cornerRadius: MangoTheme.Radius.sm)
+                        .fill(selected ? MangoTheme.accentSoft : Color.clear)
                 )
-                .foregroundStyle(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                .foregroundStyle(selected ? AnyShapeStyle(MangoTheme.accentAction) : AnyShapeStyle(MangoTheme.textSecondary))
         }
         .buttonStyle(.plain)
         .help(alignName(align))

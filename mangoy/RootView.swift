@@ -22,14 +22,15 @@ struct RootView: View {
     var body: some View {
         HStack(spacing: 0) {
             LibraryPane()
-                .frame(width: 240)
-            Divider()
+                .frame(width: 244)
+            Rectangle()
+                .fill(MangoTheme.divider)
+                .frame(width: MangoTheme.Metric.hairline)
             ZStack {
                 switch model.mode {
                 case .canvas:
                     CanvasPane()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .overlay(alignment: .topTrailing) { inspectorToggle }
                 case .search:
                     SearchPane()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -40,9 +41,11 @@ struct RootView: View {
             }
             // 图谱 / 搜索是只读面：右栏 Agent 让宽度，切回画布恢复原来的显隐
             if model.mode == .canvas, model.inspectorVisible {
-                Divider()
+                Rectangle()
+                    .fill(MangoTheme.divider)
+                    .frame(width: MangoTheme.Metric.hairline)
                 InspectorPane()
-                    .frame(width: 300)
+                    .frame(width: 304)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
@@ -53,6 +56,11 @@ struct RootView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 modeSwitch
+            }
+            ToolbarItem(placement: .primaryAction) {
+                if model.mode == .canvas {
+                    inspectorToggle
+                }
             }
         }
         #if DEBUG
@@ -177,31 +185,38 @@ struct RootView: View {
         // P3 §6.3：落盘失败常驻黄条（不再闪 3 秒就消失）；下次写成功自动收掉
         .overlay(alignment: .top) {
             if let warning = model.persistenceWarning {
-                Text("改动还没写进磁盘：\(warning)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.orange)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(.regularMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(.orange.opacity(0.35), lineWidth: 0.5))
-                    .padding(.top, 10)
-                    .frame(maxWidth: 720)
-                    .allowsHitTesting(false)
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(MangoType.meta)
+                    Text("改动还没写进磁盘：\(warning)")
+                        .font(MangoType.meta)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .foregroundStyle(MangoTheme.warning)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(MangoTheme.warningSoft))
+                .overlay(Capsule().strokeBorder(MangoTheme.warning.opacity(0.35), lineWidth: MangoTheme.Metric.hairline))
+                .padding(.top, 10)
+                .frame(maxWidth: 720)
+                .allowsHitTesting(false)
             }
         }
         .overlay(alignment: .bottom) {
             Text(model.noticeMessage ?? " ")
-                .font(.system(size: 11))
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textPrimary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background(.thickMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+                .background(Capsule().fill(MangoTheme.surface))
+                .overlay(Capsule().strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
+                .shadow(color: MangoTheme.shadowFloat,
+                        radius: MangoTheme.shadowFloatRadius,
+                        y: MangoTheme.shadowFloatY)
                 .padding(.bottom, 16)
                 .opacity(model.noticeMessage == nil ? 0 : 1)
-                .animation(.easeInOut(duration: 0.18), value: model.noticeMessage)
+                .animation(MangoTheme.Motion.fast, value: model.noticeMessage)
                 .allowsHitTesting(false)
         }
         .alert(
@@ -225,12 +240,12 @@ struct RootView: View {
                     model.setMode(item)
                 } label: {
                     Text(item.label)
-                        .font(.system(size: 11, weight: active ? .semibold : .regular))
-                        .foregroundStyle(active ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
+                        .font(MangoType.ui)
+                        .foregroundStyle(active ? MangoTheme.accentAction : MangoTheme.textSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
                         .background(
-                            Capsule().fill(active ? Color.accentColor.opacity(0.16) : Color.clear)
+                            Capsule().fill(active ? MangoTheme.accentSoft : Color.clear)
                         )
                         .contentShape(Capsule())
                 }
@@ -239,21 +254,21 @@ struct RootView: View {
             }
         }
         .padding(2)
-        // 与顶栏同底色系：只留一层极浅的 tint，不描边不堆材质（之前 regularMaterial 在标题栏上像块灰补丁）
-        .background(Capsule().fill(Color.primary.opacity(0.055)))
+        .background(Capsule().fill(MangoTheme.inputWell))
+        .overlay(Capsule().strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
     }
 
     private var inspectorToggle: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.18)) { model.inspectorVisible.toggle() }
+            withAnimation(MangoTheme.Motion.fast) { model.inspectorVisible.toggle() }
         } label: {
             Image(systemName: model.inspectorVisible ? "sidebar.right" : "sidebar.leading")
-                .font(.system(size: 12))
-                .frame(width: 26, height: 26)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
+                .font(MangoType.ui)
+                .foregroundStyle(MangoTheme.textSecondary)
+                .frame(width: 28, height: 28)
+                .contentShape(RoundedRectangle(cornerRadius: MangoTheme.Radius.md))
         }
         .buttonStyle(.plain)
         .help(model.inspectorVisible ? "收起右栏（⌥⌘I）" : "展开右栏（⌥⌘I）")
-        .padding(10)
     }
 }

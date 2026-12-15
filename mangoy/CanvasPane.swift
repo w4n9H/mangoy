@@ -24,7 +24,7 @@ struct CanvasPane: View {
         GeometryReader { proxy in
             ZStack {
                 // 与白板同色：画布铺满视口，边外不出现灰底
-                Color(nsColor: .textBackgroundColor)
+                MangoTheme.canvasPaper
 
                 if let canvas = model.canvas {
                     // GeometryReader 让 board 以视口左上角为原点：pan 就是纯平移，
@@ -40,13 +40,20 @@ struct CanvasPane: View {
                     // 有画布但没块：这里不该出现 P2 的三入口，只教"怎么手动加第一个块"
                     VStack(spacing: 8) {
                         Text("双击空白处加一个块")
-                            .font(.system(size: 13, weight: .medium))
+                            .font(MangoType.section)
+                            .foregroundStyle(MangoTheme.textPrimary)
                         Text("或按 ⇧⌘T 新建文本块 · 拖块右下角改大小 · 悬停块右边缘拖线连关系")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                            .font(MangoType.meta)
+                            .foregroundStyle(MangoTheme.textSecondary)
                     }
                     .padding(18)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
+                        .fill(MangoTheme.surface))
+                    .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
+                        .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
+                    .shadow(color: MangoTheme.shadowFloat,
+                            radius: MangoTheme.shadowFloatRadius,
+                            y: MangoTheme.shadowFloatY)
                     .allowsHitTesting(false)
                 }
 
@@ -139,13 +146,13 @@ struct CanvasPane: View {
                 }
 
             Rectangle()
-                .fill(Color(nsColor: .textBackgroundColor))
+                .fill(MangoTheme.canvasPaper)
                 .overlay(
                     // 边框平时不画（画布铺满，边界不露）；只有碰到界才亮一下提示
                     Rectangle()
                         .strokeBorder(
-                            model.atBoundary ? Color.accentColor : Color.clear,
-                            lineWidth: 1.5
+                            model.atBoundary ? MangoTheme.accent : Color.clear,
+                            lineWidth: 2
                         )
                 )
                 // 白底只是个色块：别让它参与命中测试，否则下面那层手势一个都收不到
@@ -160,8 +167,8 @@ struct CanvasPane: View {
 
             if let rect = marquee {
                 Rectangle()
-                    .fill(Color.accentColor.opacity(0.08))
-                    .overlay(Rectangle().strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1))
+                    .fill(MangoTheme.selected)
+                    .overlay(Rectangle().strokeBorder(MangoTheme.accent, lineWidth: 1))
                     .frame(width: rect.width, height: rect.height)
                     .offset(x: rect.minX, y: rect.minY)
                     .allowsHitTesting(false)
@@ -279,7 +286,8 @@ struct CanvasPane: View {
     private func linkPicker(_ pending: PendingLink) -> some View {
         VStack(spacing: 10) {
             Text("这两个块是什么关系？")
-                .font(.system(size: 12, weight: .medium))
+                .font(MangoType.section)
+                .foregroundStyle(MangoTheme.textPrimary)
             HStack(spacing: 6) {
                 ForEach(RelationLabel.allCases, id: \.self) { label in
                     Button(RelationLabelText.short(label)) {
@@ -290,15 +298,19 @@ struct CanvasPane: View {
             }
             Toggle("双向", isOn: $linkIsBidirectional)
                 .toggleStyle(.checkbox)
-                .font(.system(size: 11))
+                .font(MangoType.meta)
             Button("取消") { model.cancelLink() }
                 .buttonStyle(.borderless)
-                .font(.system(size: 11))
+                .font(MangoType.meta)
         }
         .padding(14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary, lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.12), radius: 16, y: 4)
+        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
+            .fill(MangoTheme.surface))
+        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
+            .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
+        .shadow(color: MangoTheme.shadowFloat,
+                radius: MangoTheme.shadowFloatRadius,
+                y: MangoTheme.shadowFloatY)
     }
 
     // MARK: - 部件
@@ -308,32 +320,51 @@ struct CanvasPane: View {
     private var findBar: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .font(MangoType.ui)
+                .foregroundStyle(MangoTheme.textTertiary)
             TextField("在画布内查找", text: $model.findQuery)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(MangoType.body)
+                .foregroundStyle(MangoTheme.textPrimary)
                 .frame(width: 130)
                 .focused($findFocused)
                 .onSubmit { model.findStep(1) }
                 .onExitCommand { model.closeFind() }
                 .onChange(of: model.findQuery) { _, _ in model.refreshFind(reset: true) }
             Text(countLabel)
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
-            Button { model.findStep(-1) } label: { Image(systemName: "chevron.up").font(.system(size: 9)) }
-                .buttonStyle(.borderless)
-                .disabled(model.findMatches.isEmpty)
-            Button { model.findStep(1) } label: { Image(systemName: "chevron.down").font(.system(size: 9)) }
-                .buttonStyle(.borderless)
-                .disabled(model.findMatches.isEmpty)
-            Button { model.closeFind() } label: { Image(systemName: "xmark").font(.system(size: 9)) }
-                .buttonStyle(.borderless)
-                .help("关闭查找（Esc）")
+                .font(MangoType.meta.monospacedDigit())
+                .foregroundStyle(MangoTheme.textSecondary)
+            Button { model.findStep(-1) } label: {
+                Image(systemName: "chevron.up")
+                    .font(MangoType.micro)
+                    .foregroundStyle(MangoTheme.textSecondary)
+            }
+            .buttonStyle(.borderless)
+            .disabled(model.findMatches.isEmpty)
+            Button { model.findStep(1) } label: {
+                Image(systemName: "chevron.down")
+                    .font(MangoType.micro)
+                    .foregroundStyle(MangoTheme.textSecondary)
+            }
+            .buttonStyle(.borderless)
+            .disabled(model.findMatches.isEmpty)
+            Button { model.closeFind() } label: {
+                Image(systemName: "xmark")
+                    .font(MangoType.micro)
+                    .foregroundStyle(MangoTheme.textSecondary)
+            }
+            .buttonStyle(.borderless)
+            .help("关闭查找（Esc）")
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .frame(height: 34)
+        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.md, style: .continuous)
+            .fill(MangoTheme.surface))
+        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.md, style: .continuous)
+            .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
+        .shadow(color: MangoTheme.shadowFloat,
+                radius: MangoTheme.shadowFloatRadius,
+                y: MangoTheme.shadowFloatY)
         .onAppear { findFocused = true }
     }
 
@@ -347,30 +378,34 @@ struct CanvasPane: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text(canvas.title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(MangoType.section)
+                    .foregroundStyle(MangoTheme.textPrimary)
                 Text("\(Int(canvas.size.width))×\(Int(canvas.size.height))")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.textSecondary)
+                    .monospacedDigit()
                 Text("块 \(model.blocks.count)/\(CanvasDefaults.blockLimit)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(model.blocks.count >= CanvasDefaults.blockWarnAt ? .orange : .secondary)
+                    .font(MangoType.meta)
+                    .foregroundStyle(model.blocks.count >= CanvasDefaults.blockWarnAt
+                                     ? MangoTheme.warning : MangoTheme.textSecondary)
+                    .monospacedDigit()
             }
 
             HStack(spacing: 6) {
                 ForEach(model.store.tags(of: canvas.id)) { tag in
                     HStack(spacing: 3) {
-                        Text(tag.name).font(.system(size: 10))
+                        Text(tag.name).font(MangoType.micro)
                         Button {
                             model.removeTag(tag.name)
                         } label: {
-                            Image(systemName: "xmark").font(.system(size: 7))
+                            Image(systemName: "xmark").font(MangoType.micro)
                         }
                         .buttonStyle(.plain)
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(MangoTheme.textSecondary)
                     .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.secondary.opacity(0.12)))
+                    .frame(height: 20)
+                    .background(Capsule().fill(MangoTheme.inputWell))
                 }
 
                 Button {
@@ -378,13 +413,13 @@ struct CanvasPane: View {
                     tagEditorOpen = true
                 } label: {
                     HStack(spacing: 2) {
-                        Image(systemName: "plus").font(.system(size: 8))
-                        Text("标签").font(.system(size: 10))
+                        Image(systemName: "plus").font(MangoType.micro)
+                        Text("标签").font(MangoType.micro)
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(MangoTheme.textSecondary)
                     .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().strokeBorder(.quaternary, lineWidth: 0.5))
+                    .frame(height: 20)
+                    .background(Capsule().strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: $tagEditorOpen, arrowEdge: .bottom) {
@@ -392,18 +427,30 @@ struct CanvasPane: View {
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
+            .fill(MangoTheme.surface.opacity(0.92)))
+        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
+            .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
+        .shadow(color: MangoTheme.shadowFloat,
+                radius: MangoTheme.shadowFloatRadius,
+                y: MangoTheme.shadowFloatY)
     }
 
     private var tagEditor: some View {        VStack(alignment: .leading, spacing: 8) {
             Text("标签（逗号分隔，同名自动复用）")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textSecondary)
             TextField("知识管理, 方法论", text: $tagDraft)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 220)
+                .textFieldStyle(.plain)
+                .font(MangoType.body)
+                .padding(.horizontal, MangoTheme.Spacing.space2)
+                .frame(width: 220, height: MangoTheme.Metric.controlHeight)
+                .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.sm, style: .continuous)
+                    .fill(MangoTheme.inputWell))
+                .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.sm, style: .continuous)
+                    .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
                 .onSubmit { commitTags() }
             HStack {
                 Spacer()
@@ -426,45 +473,71 @@ struct CanvasPane: View {
 
     private var zoomBar: some View {
         HStack(spacing: 8) {
-            Button { model.zoomOut() } label: { Image(systemName: "minus.magnifyingglass") }
-                .buttonStyle(.borderless)
+            Button { model.zoomOut() } label: {
+                Image(systemName: "minus.magnifyingglass")
+                    .font(MangoType.ui)
+                    .foregroundStyle(MangoTheme.textSecondary)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .help("缩小")
             Text("\(Int((model.zoom * 100).rounded()))%")
-                .font(.system(size: 11).monospacedDigit())
+                .font(MangoType.mono(12))
+                .foregroundStyle(MangoTheme.textPrimary)
                 .frame(width: 42)
-            Button { model.zoomIn() } label: { Image(systemName: "plus.magnifyingglass") }
-                .buttonStyle(.borderless)
-            Divider().frame(height: 14)
+            Button { model.zoomIn() } label: {
+                Image(systemName: "plus.magnifyingglass")
+                    .font(MangoType.ui)
+                    .foregroundStyle(MangoTheme.textSecondary)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .help("放大")
+            Rectangle()
+                .fill(MangoTheme.divider)
+                .frame(width: MangoTheme.Metric.hairline, height: 14)
             Button("适应") { model.fit() }
-                .buttonStyle(.borderless)
-                .font(.system(size: 11))
+                .buttonStyle(.plain)
+                .font(MangoType.ui)
+                .foregroundStyle(MangoTheme.textSecondary)
+                .help("适应内容（⌘0）")
             Button("100%") { model.zoomReset() }
-                .buttonStyle(.borderless)
-                .font(.system(size: 11))
+                .buttonStyle(.plain)
+                .font(MangoType.ui)
+                .foregroundStyle(MangoTheme.textSecondary)
+                .help("回到 100%（⌘1）")
             if model.zoom < 0.6 {
-                Divider().frame(height: 14)
+                Rectangle()
+                    .fill(MangoTheme.divider)
+                    .frame(width: MangoTheme.Metric.hairline, height: 14)
                 Text("预览态")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.textTertiary)
                     .help("缩放低于 60% 时块只读；双击块自动回到 100% 编辑")
             }
         }
         .lineLimit(1)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(.regularMaterial, in: Capsule())
+        .padding(.horizontal, 6)
+        .frame(height: 32)
+        .background(Capsule().fill(MangoTheme.surface))
+        .overlay(Capsule().strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
+        .shadow(color: MangoTheme.shadowFloat,
+                radius: MangoTheme.shadowFloatRadius,
+                y: MangoTheme.shadowFloatY)
     }
 
     private var emptyState: some View {
         // P2 §6.1：P1 的三张空态卡被一条输入条取代，这里只留一句指路
         VStack(spacing: 10) {
             Text("从一种输入开始")
-                .font(.system(size: 15, weight: .medium))
+                .font(MangoType.title)
+                .foregroundStyle(MangoTheme.textPrimary)
             Text("粘一个链接、选一份 Markdown，或直接说个主题")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .font(MangoType.body)
+                .foregroundStyle(MangoTheme.textSecondary)
             Text("↩ 提交 · 生成过程在右栏，落块后一次 ⌘Z 可整轮撤销")
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textTertiary)
         }
         .padding(24)
         .allowsHitTesting(false)

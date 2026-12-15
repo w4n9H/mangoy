@@ -3,8 +3,9 @@ import MangoYCore
 
 /// 块外观的颜色与几何（P1 §7.8 第 2 条）。
 ///
-/// **全部走语义色对**（浅/深各一套），不写死单一 hex：深色模式下"白底黑字"最刺眼，
-/// 那是 P1.7 走查里必踩的一条。颜色值集中在这一个文件，改配色不用翻视图。
+/// **全部走语义色对**：色值统一在 `MangoTheme.Block`（浅/深成对的动态色），
+/// 深色模式下"白底黑字"最刺眼，那是 P1.7 走查里必踩的一条。
+/// 颜色值不散在视图里，改块配色只改 `Theme/MangoTheme.swift` 的 Block 段。
 enum BlockAppearance {
 
     struct Palette {
@@ -14,43 +15,48 @@ enum BlockAppearance {
         var foreground: Color
     }
 
+    /// 色值全部取 `MangoTheme.Block` 的动态色对（浅 / 深随外观自动切换，P6 §3.2）。
+    /// `dark` 参数保留只为兼容既有调用点；实际明暗由动态色跟随 `NSApp` 外观。
     static func palette(_ tint: BlockTint, dark: Bool) -> Palette {
         switch tint {
         case .plain:
             // 不跟 controlBackgroundColor 走：深色下它和画布同色，块会"消失"。
             // 显式给一档比画布略亮/略深的表面色，块边界才立得住。
-            return dark
-                ? Palette(background: hex(0x2A2C30), border: hex(0x3B3E44), accent: hex(0x9AA0A8), foreground: .primary)
-                : Palette(background: hex(0xFFFFFF), border: hex(0xE5E5EA), accent: hex(0x8A8F98), foreground: .primary)
+            return Palette(background: MangoTheme.Block.plainSurface,
+                           border: MangoTheme.Block.plainBorder,
+                           accent: MangoTheme.Block.plainAccent,
+                           foreground: MangoTheme.textPrimary)
         case .sand:
-            return dark
-                ? Palette(background: hex(0x3A3427), border: hex(0x4E4633), accent: hex(0xD8B36A), foreground: .primary)
-                : Palette(background: hex(0xF8F2E4), border: hex(0xE7DAC0), accent: hex(0xB98A3E), foreground: .primary)
+            return Palette(background: MangoTheme.Block.sandSurface,
+                           border: MangoTheme.Block.sandBorder,
+                           accent: MangoTheme.Block.sandAccent,
+                           foreground: MangoTheme.textPrimary)
         case .sage:
-            return dark
-                ? Palette(background: hex(0x29332A), border: hex(0x3B483B), accent: hex(0x8FBF88), foreground: .primary)
-                : Palette(background: hex(0xEDF3E9), border: hex(0xD3E0CB), accent: hex(0x5F8C5A), foreground: .primary)
+            return Palette(background: MangoTheme.Block.sageSurface,
+                           border: MangoTheme.Block.sageBorder,
+                           accent: MangoTheme.Block.sageAccent,
+                           foreground: MangoTheme.textPrimary)
         case .rose:
-            return dark
-                ? Palette(background: hex(0x3A2A2F), border: hex(0x4E3940), accent: hex(0xE09AAE), foreground: .primary)
-                : Palette(background: hex(0xFBEEF1), border: hex(0xEFD4DB), accent: hex(0xC4697F), foreground: .primary)
+            return Palette(background: MangoTheme.Block.roseSurface,
+                           border: MangoTheme.Block.roseBorder,
+                           accent: MangoTheme.Block.roseAccent,
+                           foreground: MangoTheme.textPrimary)
         case .sky:
-            return dark
-                ? Palette(background: hex(0x22303C), border: hex(0x32485A), accent: hex(0x7FB3E0), foreground: .primary)
-                : Palette(background: hex(0xEAF2FA), border: hex(0xCCDDEF), accent: hex(0x4A7FB5), foreground: .primary)
+            return Palette(background: MangoTheme.Block.skySurface,
+                           border: MangoTheme.Block.skyBorder,
+                           accent: MangoTheme.Block.skyAccent,
+                           foreground: MangoTheme.textPrimary)
         case .violet:
-            return dark
-                ? Palette(background: hex(0x2F293D), border: hex(0x443C58), accent: hex(0xB2A0E8), foreground: .primary)
-                : Palette(background: hex(0xF1EDFB), border: hex(0xDCCFF2), accent: hex(0x7B62B8), foreground: .primary)
+            return Palette(background: MangoTheme.Block.violetSurface,
+                           border: MangoTheme.Block.violetBorder,
+                           accent: MangoTheme.Block.violetAccent,
+                           foreground: MangoTheme.textPrimary)
         case .graphite:
             // 深浅两态都保持深底浅字：代码块/引用块在纸白画布上要能跳出来
-            return Palette(
-                background: dark ? hex(0x16181B) : hex(0x22252A),
-                // 深色下画布本身也深：边框要比底色亮一档，否则代码块看不出是张卡
-                border: dark ? hex(0x3E434B) : hex(0x34383F),
-                accent: hex(0x9AA0A8),
-                foreground: hex(0xEDEFF2)
-            )
+            return Palette(background: MangoTheme.Block.codeSurface,
+                           border: MangoTheme.Block.codeBorder,
+                           accent: MangoTheme.Block.codeAccent,
+                           foreground: MangoTheme.Block.codeText)
         }
     }
 
@@ -83,15 +89,6 @@ enum BlockAppearance {
     static func isItalic(_ shape: BlockShape) -> Bool { shape == .quote }
     static func isMonospaced(_ shape: BlockShape) -> Bool { shape == .code }
 
-    private static func hex(_ value: UInt32) -> Color {
-        Color(
-            .sRGB,
-            red: Double((value >> 16) & 0xFF) / 255,
-            green: Double((value >> 8) & 0xFF) / 255,
-            blue: Double(value & 0xFF) / 255,
-            opacity: 1
-        )
-    }
 }
 
 /// 形状 + 底色。抽成一个视图是为了让"便签的色条""引述的竖线"只写一次，
@@ -135,10 +132,12 @@ struct BlockBackground: View {
         .overlay(
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .strokeBorder(
-                    selected ? Color.accentColor : palette.border,
-                    lineWidth: selected ? 1.5 : 0.5
+                    selected ? MangoTheme.accent : palette.border,
+                    lineWidth: selected ? 2 : MangoTheme.Metric.hairline
                 )
         )
+        // 选中淡晕（P6 §3.2）：2px accent 外环 + accentSoft 柔光，不改变块尺寸
+        .shadow(color: selected ? MangoTheme.accent.opacity(0.28) : .clear, radius: selected ? 4 : 0)
     }
 
     @ViewBuilder
