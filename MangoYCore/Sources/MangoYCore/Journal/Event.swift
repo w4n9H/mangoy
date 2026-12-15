@@ -37,6 +37,10 @@ public enum EventOp: Hashable, Sendable {
     case relationAdd(Relation)
     case relationDelete(RelationID)
 
+    /// P4 §4.2：跨画布显式关联（事件记在 `from` 画布的事件流里）
+    case canvasLink(CanvasLink)
+    case canvasUnlink(CanvasLinkID)
+
     case tagCreate(Tag)
     case tagsSet(CanvasID, [TagID])
 
@@ -49,7 +53,7 @@ public enum EventOp: Hashable, Sendable {
 extension EventOp {
     enum PayloadKeys: String, CodingKey {
         case canvas, id, title, size, archived
-        case block, source, blocks, ids, group, relation, tag, target, text, style, zs
+        case block, source, blocks, ids, group, relation, tag, target, text, style, zs, link
     }
 
     var name: String {
@@ -69,6 +73,8 @@ extension EventOp {
         case .blockGroup: return "block.group"
         case .relationAdd: return "relation.add"
         case .relationDelete: return "relation.delete"
+        case .canvasLink: return "canvas.link"
+        case .canvasUnlink: return "canvas.unlink"
         case .tagCreate: return "tag.create"
         case .tagsSet: return "tags.set"
         case .undo: return "undo"
@@ -115,6 +121,10 @@ extension EventOp {
         case .relationAdd(let relation):
             try c.encode(relation, forKey: .relation)
         case .relationDelete(let id):
+            try c.encode(id, forKey: .id)
+        case .canvasLink(let link):
+            try c.encode(link, forKey: .link)
+        case .canvasUnlink(let id):
             try c.encode(id, forKey: .id)
         case .tagCreate(let tag):
             try c.encode(tag, forKey: .tag)
@@ -164,6 +174,10 @@ extension EventOp {
             return .relationAdd(try c.decode(Relation.self, forKey: .relation))
         case "relation.delete":
             return .relationDelete(try c.decode(RelationID.self, forKey: .id))
+        case "canvas.link":
+            return .canvasLink(try c.decode(CanvasLink.self, forKey: .link))
+        case "canvas.unlink":
+            return .canvasUnlink(try c.decode(CanvasLinkID.self, forKey: .id))
         case "tag.create":
             return .tagCreate(try c.decode(Tag.self, forKey: .tag))
         case "tags.set":

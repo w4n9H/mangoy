@@ -10,6 +10,7 @@ public enum BlockEntity: EntityKind { public static let prefix = "b" }
 public enum SourceEntity: EntityKind { public static let prefix = "s" }
 public enum RelationEntity: EntityKind { public static let prefix = "r" }
 public enum TagEntity: EntityKind { public static let prefix = "t" }
+public enum CanvasLinkEntity: EntityKind { public static let prefix = "l" }
 
 public struct ID<K: EntityKind>: Hashable, Sendable, CustomStringConvertible {
     public let raw: UUID
@@ -39,3 +40,4 @@ public typealias BlockID = ID<BlockEntity>
 public typealias SourceID = ID<SourceEntity>
 public typealias RelationID = ID<RelationEntity>
 public typealias TagID = ID<TagEntity>
+public typealias CanvasLinkID = ID<CanvasLinkEntity>

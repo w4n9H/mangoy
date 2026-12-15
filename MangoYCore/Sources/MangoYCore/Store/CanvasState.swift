@@ -8,6 +8,8 @@ public struct CanvasState: Sendable {
     public var sources: [SourceID: Source] = [:]
     public var tags: [TagID: Tag] = [:]
     public var tagsByCanvas: [CanvasID: Set<TagID>] = [:]
+    /// P4 §4.2：跨画布显式关联（全局对象，不由某张画布独占）
+    public var canvasLinks: [CanvasLinkID: CanvasLink] = [:]
     public var lastSeqByCanvas: [CanvasID: Int] = [:]
 
     public init() {}
@@ -66,6 +68,10 @@ extension CanvasState {
             tagsByCanvas[id] = nil
             lastSeqByCanvas[id] = nil
             canvases[id] = nil
+            // 删一张画布，挂在它两端的显式关联一起消失（不另发事件）
+            for linkID in canvasLinks.filter({ $0.value.from == id || $0.value.to == id }).map(\.key) {
+                canvasLinks.removeValue(forKey: linkID)
+            }
 
         case .blockAdd(let block, let source):
             blocks[block.id] = block
@@ -129,6 +135,15 @@ extension CanvasState {
                 touch(relation.canvasID, at: event.ts)
             }
 
+        case .canvasLink(let link):
+            canvasLinks[link.id] = link
+            touch(link.from, at: event.ts)
+
+        case .canvasUnlink(let id):
+            if let link = canvasLinks.removeValue(forKey: id) {
+                touch(link.from, at: event.ts)
+            }
+
         case .tagCreate(let tag):
             tags[tag.id] = tag
 
@@ -152,6 +167,14 @@ extension CanvasState {
         canvas.updatedAt = ts
         canvases[id] = canvas
     }
+
+    /// 重放收尾：清掉指向不存在画布的关联（多画布事件流回放顺序不固定时可能残留）。
+    /// 不写事件——投影/状态都只是真相的折叠结果。
+    public mutating func pruneDanglingCanvasLinks() {
+        for linkID in canvasLinks.filter({ canvases[$0.value.from] == nil || canvases[$0.value.to] == nil }).map(\.key) {
+            canvasLinks.removeValue(forKey: linkID)
+        }
+    }
 }
 
 extension EventOp {
@@ -168,6 +191,8 @@ extension EventOp {
             return nil
         case .relationAdd(let relation): return relation.canvasID
         case .relationDelete: return nil
+        case .canvasLink(let link): return link.from
+        case .canvasUnlink: return nil
         case .tagCreate: return nil
         case .tagsSet(let id, _): return id
         case .undo, .redo: return nil

@@ -14,6 +14,11 @@ public enum CommandError: Error, Hashable, Sendable {
     case relationSameBlock
     case relationCrossCanvas
     case relationDuplicate(RelationLabel)
+    /// P4 §4.2 跨画布显式关联校验
+    case canvasLinkSameCanvas
+    case canvasLinkArchived(CanvasID)
+    case canvasLinkDuplicate(RelationLabel)
+    case canvasLinkNotFound(CanvasLinkID)
     case groupTargetInvalid(BlockID)
     case duplicateTagName(String)
     case emptySelection
@@ -35,6 +40,10 @@ extension CommandError: CustomStringConvertible {
         case .relationSameBlock: return "关系两端不能是同一个块"
         case .relationCrossCanvas: return "关系两端必须属于同一张画布"
         case .relationDuplicate(let label): return "已存在同标签（\(label.rawValue)）的关系"
+        case .canvasLinkSameCanvas: return "画布不能关联到自己"
+        case .canvasLinkArchived(let id): return "归档画布不能建立关联: \(id)"
+        case .canvasLinkDuplicate(let label): return "这两张画布已有关联（\(label.rawValue)）"
+        case .canvasLinkNotFound(let id): return "画布关联不存在: \(id)"
         case .groupTargetInvalid(let id): return "目标不是分组块: \(id)"
         case .duplicateTagName(let name): return "标签已存在: \(name)"
         case .emptySelection: return "没有选中任何块"
@@ -70,6 +79,10 @@ public enum CanvasCommand: Sendable {
 
     case addRelation(from: BlockID, to: BlockID, label: RelationLabel, bidirectional: Bool)
     case deleteRelation(RelationID)
+
+    /// P4 §4.2：跨画布显式关联（事件落 `from` 画布的事件流，撤销也从 `from` 撤）
+    case linkCanvases(from: CanvasID, to: CanvasID, label: RelationLabel, bidirectional: Bool)
+    case unlinkCanvases(CanvasLinkID)
 
     /// 覆盖式打标签。传**名字**：同名标签全局复用，store 负责 find-or-create
     /// （标签是跨画布对象，让 UI 先建再传 ID 只会多一步且容易建重复）。

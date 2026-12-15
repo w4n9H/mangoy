@@ -76,8 +76,18 @@ public final class Projection {
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS canvas_links(
+            id TEXT PRIMARY KEY,
+            from_id TEXT NOT NULL,
+            to_id TEXT NOT NULL,
+            label TEXT NOT NULL,
+            bidirectional INTEGER NOT NULL DEFAULT 0,
+            created_at REAL NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS idx_blocks_canvas ON blocks(canvas_id);
         CREATE INDEX IF NOT EXISTS idx_relations_canvas ON relations(canvas_id);
+        CREATE INDEX IF NOT EXISTS idx_canvas_links_from ON canvas_links(from_id);
+        CREATE INDEX IF NOT EXISTS idx_canvas_links_to ON canvas_links(to_id);
         """)
 
         // 老库补列：`CREATE TABLE IF NOT EXISTS` 对已存在的表一个字都不会加。
@@ -214,6 +224,23 @@ public final class Projection {
             state.tagsByCanvas[canvasID, default: []].insert(tagID)
         }
 
+        for row in try box.rows(
+            "SELECT id, from_id, to_id, label, bidirectional, created_at FROM canvas_links;"
+        ) {
+            guard let id = makeID(CanvasLinkID.self, row[0]),
+                  let from = makeID(CanvasID.self, row[1]),
+                  let to = makeID(CanvasID.self, row[2])
+            else { continue }
+            state.canvasLinks[id] = CanvasLink(
+                id: id,
+                from: from,
+                to: to,
+                label: row[3].stringValue.flatMap(RelationLabel.init(rawValue:)) ?? .supports,
+                bidirectional: (row[4].intValue ?? 0) != 0,
+                createdAt: Date(timeIntervalSince1970: row[5].doubleValue ?? 0)
+            )
+        }
+
         return state
     }
 
@@ -252,7 +279,7 @@ public final class Projection {
     }
 
     public func forget(_ canvas: CanvasID) throws {
-        try box.transaction { try deleteRows(of: canvas) }
+        try box.transaction { try deleteRows(of: canvas, deleteIncomingLinks: true) }
     }
 
     private func updateLastSeq(_ canvas: CanvasID, _ seq: Int) throws {
@@ -262,9 +289,16 @@ public final class Projection {
         )
     }
 
-    private func deleteRows(of canvas: CanvasID) throws {
+    /// `deleteIncomingLinks`：删除画布时连指向它的跨画布关联一起清（事件带的关联在
+    /// 自己的 `from` 流里）；rebuild 只用 from 方向，别家画布指向本画布的关联归别家。
+    private func deleteRows(of canvas: CanvasID, deleteIncomingLinks: Bool = false) throws {
         deleteFTS(canvas: canvas)
         let key = SQLValue.text(canvas.raw.uuidString)
+        if deleteIncomingLinks {
+            try box.run("DELETE FROM canvas_links WHERE from_id = ? OR to_id = ?;", [key, key])
+        } else {
+            try box.run("DELETE FROM canvas_links WHERE from_id = ?;", [key])
+        }
         try box.run(
             "DELETE FROM relations WHERE canvas_id = ? OR from_id IN (SELECT id FROM blocks WHERE canvas_id = ?);",
             [key, key]
@@ -308,7 +342,7 @@ public final class Projection {
                         [.int(archived ? 1 : 0), ts, .text(id.raw.uuidString)])
 
         case .canvasDelete(let id):
-            try deleteRows(of: id)
+            try deleteRows(of: id, deleteIncomingLinks: true)
 
         case .blockAdd(let block, let source):
             if let source {
@@ -409,6 +443,23 @@ public final class Projection {
 
         case .relationDelete(let id):
             try box.run("DELETE FROM relations WHERE id = ?;", [.text(id.raw.uuidString)])
+
+        case .canvasLink(let link):
+            try box.run("""
+                INSERT INTO canvas_links(id, from_id, to_id, label, bidirectional, created_at)
+                VALUES(?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    from_id = excluded.from_id, to_id = excluded.to_id,
+                    label = excluded.label, bidirectional = excluded.bidirectional,
+                    created_at = excluded.created_at;
+                """, [
+                .text(link.id.raw.uuidString), .text(link.from.raw.uuidString), .text(link.to.raw.uuidString),
+                .text(link.label.rawValue), .int(link.bidirectional ? 1 : 0),
+                .real(link.createdAt.timeIntervalSince1970),
+            ])
+
+        case .canvasUnlink(let id):
+            try box.run("DELETE FROM canvas_links WHERE id = ?;", [.text(id.raw.uuidString)])
 
         case .tagCreate(let tag):
             // 名字唯一：同名标签换 ID 时不覆盖已有行（命令层本来也会复用同 ID）

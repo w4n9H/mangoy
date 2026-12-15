@@ -78,6 +78,11 @@ enum JournalRecovery {
             events.append(Event(seq: next(), ts: now, cs: UUID(), origin: .human, op: .relationAdd(relation)))
         }
 
+        // 跨画布关联只把 from == 本画布 的写回本流（to 形态的归对方流，不重复）
+        for link in state.canvasLinks.values.filter({ $0.from == canvasID }).sorted(by: { $0.id.raw.uuidString < $1.id.raw.uuidString }) {
+            events.append(Event(seq: next(), ts: now, cs: UUID(), origin: .human, op: .canvasLink(link)))
+        }
+
         let tags = state.tags(of: canvasID)
         if !tags.isEmpty {
             for tag in tags {

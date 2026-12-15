@@ -98,6 +98,7 @@ public final class CanvasStore {
             }
         }
 
+        loaded.pruneDanglingCanvasLinks()
         state = loaded
     }
 
@@ -110,6 +111,8 @@ public final class CanvasStore {
         }
         // Source 没有 canvasID，只能全量带过来（它本来也是被块引用的）
         for item in source.sources.values { state.sources[item.id] = item }
+        // 跨画布关联也是全局表：每张画布合并时都全量带过来（字典幂等）
+        for link in source.canvasLinks.values { state.canvasLinks[link.id] = link }
         state.tagsByCanvas[id] = source.tagsByCanvas[id] ?? []
         state.lastSeqByCanvas[id] = source.lastSeqByCanvas[id]
     }
@@ -170,6 +173,12 @@ public final class CanvasStore {
 
     public func blocks(in canvasID: CanvasID) -> [Block] { state.blocks(in: canvasID) }
     public func relations(in canvasID: CanvasID) -> [Relation] { state.relations(in: canvasID) }
+    /// P4 §4.2：全部跨画布显式关联（Graph 与摘要卡用；端点已删的脏数据由读取方按现存画布过滤）
+    public func canvasLinks() -> [CanvasLink] {
+        state.canvasLinks.values.sorted {
+            ($0.createdAt, $0.id.raw.uuidString) < ($1.createdAt, $1.id.raw.uuidString)
+        }
+    }
     public func tags(of canvasID: CanvasID) -> [Tag] { state.tags(of: canvasID) }
     public func events(of canvasID: CanvasID) -> [Event] { journal[canvasID] ?? [] }
     public func canUndo(_ canvasID: CanvasID) -> Bool { !(undoStacks[canvasID] ?? []).isEmpty }
@@ -498,6 +507,10 @@ public final class CanvasStore {
         for relationID in state.relations.filter({ $0.value.canvasID == canvasID }).map(\.key) {
             state.relations.removeValue(forKey: relationID)
         }
+        // 本画布流里记的跨画布关联（from == 本画布）跟着重放；别家指向本画布的归别家流
+        for linkID in state.canvasLinks.filter({ $0.value.from == canvasID }).map(\.key) {
+            state.canvasLinks.removeValue(forKey: linkID)
+        }
         state.tagsByCanvas[canvasID] = nil
         state.lastSeqByCanvas[canvasID] = nil
 
@@ -741,6 +754,25 @@ public final class CanvasStore {
         case .deleteRelation(let id):
             guard let relation = state.relations[id] else { throw CommandError.relationNotFound(id) }
             return Plan(canvasID: relation.canvasID, ops: [.relationDelete(id)], newID: nil)
+
+        case .linkCanvases(let from, let to, let label, let bidirectional):
+            guard let fromCanvas = state.canvases[from] else { throw CommandError.canvasNotFound(from) }
+            guard let toCanvas = state.canvases[to] else { throw CommandError.canvasNotFound(to) }
+            guard from != to else { throw CommandError.canvasLinkSameCanvas }
+            if fromCanvas.archived { throw CommandError.canvasLinkArchived(from) }
+            if toCanvas.archived { throw CommandError.canvasLinkArchived(to) }
+            // 同一对画布同语义只留一条（不分方向与哪端为 from）
+            let duplicate = state.canvasLinks.values.contains { link in
+                link.label == label
+                    && ((link.from == from && link.to == to) || (link.from == to && link.to == from))
+            }
+            guard !duplicate else { throw CommandError.canvasLinkDuplicate(label) }
+            let link = CanvasLink(from: from, to: to, label: label, bidirectional: bidirectional, createdAt: now)
+            return Plan(canvasID: from, ops: [.canvasLink(link)], newID: link.id.raw)
+
+        case .unlinkCanvases(let id):
+            guard let link = state.canvasLinks[id] else { throw CommandError.canvasLinkNotFound(id) }
+            return Plan(canvasID: link.from, ops: [.canvasUnlink(id)], newID: nil)
 
         case .setCanvasTags(let canvasID, let names):
             guard state.canvases[canvasID] != nil else { throw CommandError.canvasNotFound(canvasID) }

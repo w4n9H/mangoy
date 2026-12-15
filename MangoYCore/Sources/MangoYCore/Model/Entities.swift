@@ -250,3 +250,30 @@ public struct Tag: Hashable, Sendable, Codable, Identifiable {
         self.name = name
     }
 }
+
+/// P4 §4.2 跨画布显式关联（Graph 的实线）。和块关系同族但对象是画布：
+/// 关系仍是画布内（`Relation`），跨画布只认这张表。
+public struct CanvasLink: Hashable, Sendable, Codable, Identifiable {
+    public var id: CanvasLinkID
+    public var from: CanvasID
+    public var to: CanvasID
+    public var label: RelationLabel
+    public var bidirectional: Bool
+    public var createdAt: Date
+
+    public init(
+        id: CanvasLinkID = CanvasLinkID(),
+        from: CanvasID,
+        to: CanvasID,
+        label: RelationLabel,
+        bidirectional: Bool = false,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.from = from
+        self.to = to
+        self.label = label
+        self.bidirectional = bidirectional
+        self.createdAt = createdAt
+    }
+}
