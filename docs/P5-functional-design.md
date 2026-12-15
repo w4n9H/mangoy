@@ -4,7 +4,7 @@
 > 输入：`P0-functional-design.md` §3 的 D5（FTS5 已立；micro rag agent 放 P5.1；**不引外部 embedding、不引本地 Qwen**；原计划试系统内置 `NLEmbedding` 的 P5.1c 已于 2026-12-15 冻结，纯 FTS + LLM 筛选路线够用，见 §11）与 D7（默认关、只听 `127.0.0.1`、每次开启一次性 token、默认只读、写能力单开、调用记录）+ §4 的 P5 / P6 行（P5 = 库内问答 + 能力开放，内部 P5.1 / P5.2 两个出口；P6 = 打磨与指标）。
 > 这一页只回答一件事：**库里的东西，除了人翻，能不能直接问；同一套答案，能不能让本机其他应用拿到。**
 > P5.1 的检索主路 = **FTS5 OR 召回候选 → LLM 相关性筛选（借鉴 `autocoder-nano` 的 `doc_filter.py`：`yes/no` + 0–10 分、阈值 6）→ 带引用的回答 / 明说拒答**；纯关键词检索，内置语义召回已冻结。
-> 不改 D1（事件流是唯一真相）：问答**不写画布事件流、不写 `agent-trace.jsonl`**；只有 P5.2 的写入开关（若拍板）走既有 `CanvasCommand` → `ChangeSet`。
+> 不改 D1（事件流是唯一真相）：问答**不写画布事件流、不写 `agent-trace.jsonl`**；P5.2 已拍板**不开放外部写入**（§9 #6），只暴露只读的 `/v1/health`、`/v1/search`、`/v1/ask`；未来若加写入口，再走既有 `CanvasCommand` → `ChangeSet`。
 
 ---
 
@@ -28,7 +28,7 @@
 - 内置语义召回（`NLEmbedding` / 向量表 / 混合召回，原 P5.1c）：**已冻结**（2026-12-15，§11）。纯 FTS OR 召回 + LLM 相关性筛选已够用；不引任何向量依赖、不维护 `block_vectors`。若以后"同义改写搜不到"成为真实痛点，优先评估用同一个 LLM 做查询扩词（仍零本地依赖），而不是重启向量索引。
 - 局域网 / 公网 / 远程鉴权 / HTTPS / mDNS 发现：D7 与 PRD 明确不做。
 - MCP / 工具协议 / SSE 流式 / 跨域：本轮只 HTTP JSON（§9 #5）。
-- 外部写入的改 / 删：若做写能力，只支持**追加一个文本块**（§9 #6）。
+- 外部写入（追加块 / 修改 / 删除）：**不在 P5.2**（2026-12-15 拍板，§9 #6）；对外只暴露 `health` / `search` / `ask` 三个只读接口，写能力未来另议。
 - 检索源扩展到 `agent-trace.jsonl` 对话记录：延续 P4 边界，不纳入。
 - 备份与恢复完善：不属于 P5（留给 P6 待办）。
 - 应用内提问的调用记录 / 历史：PRD 的调用记录只针对外部调用；应用内提问为内存态（§9 #4）。
@@ -60,7 +60,7 @@
 | **A. 没有"问题 → 证据 → 回答"链路** | `SearchPane` 只有命中清单；Core 没有 `Retriever` / 回答生成 / prompt / 引用编号 | 只能搜关键字，不能问一句跨画布的话 |
 | **B. 没有引用模型** | 没有把「回答里的 `[n]`」映射回 `(CanvasID, BlockID)` 的结构，也没有点引用跳回 | 「每条结论可点回来源块」这条门禁无处落 |
 | **C. 没有"无依据就拒答"的硬闸** | 目前只有搜索无结果的文案；没有"调用模型前先判空、调用后校验引用、无有效引用即拒答" | 模型一编就是假答案，违反 PRD「没有足够依据时明确说明」 |
-| **D. 没有本地服务** | 没有 HTTP 监听、端口、口令、允许读取范围、写开关、调用记录 | M2 能力开放整体缺失 |
+| **D. 没有本地服务** | 没有 HTTP 监听、端口、口令、允许读取范围、调用记录（写能力 P5.2 不做，§9 #6） | M2 能力开放整体缺失 |
 | **E. 没有开放服务的配置与记录存储** | `UserDefaults` 只存外观 / 模型 chip；`~/.mangoy` 下没有 `service/` | 端口/范围无处存；调用记录无处写 |
 | **F. 没有内置向量召回（已冻结）** | 原计划 P5.1c 试 `NLEmbedding`；2026-12-15 判定纯 LLM 路线够用，冻结为 backlog：不做探测、不建向量表、不维护增量 | 检索 = 纯关键词（FTS OR + bm25）；跨词召回靠 OR 宽召回 + LLM 裁判把关；重启条件见 §11 |
 | **G. 没有候选相关性筛选** | P4 搜索命中的块全部平铺给用户；没有"这段到底能不能回答这个问题"的判定 | 关键词重合的无关块会混进回答 prompt，稀释拒答；需要一层 LLM 相关性裁判（借用 `autocoder-nano` 的 `doc_filter.py` 思路，见 §3.2） |
@@ -357,12 +357,11 @@ public enum ServiceReadScope: Codable, Hashable, Sendable {
 public struct ServiceConfig: Codable, Hashable, Sendable {
     public var port: UInt16 = 8787
     public var readScope: ServiceReadScope = .allActive
-    public var allowWrite: Bool = false     // D7：写能力单独开，默认关
 }
 ```
 
 - `ServiceConfigStore`（Core）读写 `~/.mangoy/service/config.json`，原子写；文件坏/缺失 → 回默认值并记一行日志，不崩、不挡启动。
-- **开关状态不持久化**：App 启动一律「已关闭」（D7 默认关）；每次开启生成新的一次性 token，仅存内存；退出 App 即失效。端口 / 允许读取 / 写开关持久化，下次开启沿用（§9 #8）。
+- **开关状态不持久化**：App 启动一律「已关闭」（D7 默认关）；每次开启生成新的一次性 token，仅存内存；退出 App 即失效。端口 / 允许读取持久化，下次开启沿用（§9 #8）。
 - 端口校验 1024–65535；超范围拒绝保存并提示。
 - 允许读取 → `AskScope`：`.allActive` → `AskScope(includeArchived: false, tags: nil)`；`.tags(ids)` → `AskScope(includeArchived: false, tags: Set(ids))`。`tags([])` 在 3.1 里是空集 → 范围为空 → 一律拒答，**不会**退化成"全部"。
 - 配置里被删掉的 tag id：重命名/合并后 tag id 仍有效（P4 合并保 `to` 的 id）；真被删除的 id 在启动/打开设置时清理并提示「部分标签已不存在，请重新选择」，清理后若列表为空则开关禁用。
@@ -380,18 +379,16 @@ public struct ServiceConfig: Codable, Hashable, Sendable {
 
 ### 4.3 HTTP 形状
 
-所有 `/v1/*`（含 `/v1/health`）都要 `Authorization: Bearer <token>`（§9 #5）；缺/错 → `401 {"error":{"code":"unauthorized","message":"需要有效的访问口令"}}`，不返回任何库信息、不回显 token。错误统一形状 `{"error":{"code":"...","message":"<中文可读>"}}`。
+**鉴权**：`/v1/health` **不需要**口令（2026-12-15 拍板，§9 #5），只返回版本与 capabilities；其余 `/v1/*` 都要 `Authorization: Bearer <token>`；缺/错 → `401 {"error":{"code":"unauthorized","message":"需要有效的访问口令"}}`，不返回任何库信息、不回显 token。错误统一形状 `{"error":{"code":"...","message":"<中文可读>"}}`。
 
 | 端点 | 请求 | 响应 |
 |---|---|---|
-| `GET /v1/health` | — | `200 {"ok":true,"app":"mangoy","version":"<CFBundleShortVersionString>","capabilities":{"search":true,"ask":true,"write":false}}` |
+| `GET /v1/health` | —（无需 token） | `200 {"ok":true,"app":"mangoy","version":"<CFBundleShortVersionString>","capabilities":{"search":true,"ask":true}}` |
 | `POST /v1/search` | `{"query":"证据回链","tag":"<tagId>"?,"limit":20}` | `200 {"hits":[{"canvas":{"id":"…","title":"…"},"block":{"id":"…","title":"…"},"snippet":"…","score":1.23}],"scope":{"canvasCount":24,"description":"全部非归档画布"}}` |
 | `POST /v1/ask` | `{"question":"我写过哪些关于证据回链的原则？"}` | `200 {"verdict":"answered","answer":"… [1] …","citations":[{"index":1,"canvas":{"id":"…","title":"…"},"block":{"id":"…","title":"…"},"snippet":"…","source":{"title":"…","url":"…","capturedAt":"…"}?}],"conflicts":[],"gate":{"judged":24,"kept":5,"threshold":6},"scope":{…},"usage":{…},"model":"…"}`；拒答 → `200 {"verdict":"refused","reason":"no_hits|no_relevant|insufficient|no_valid_citations","answer":"<固定文案>","citations":[],"nearby":[…],"gate":{…}?,"scope":{…}}` |
-| `POST /v1/canvases/{canvasId}/blocks` | `{"text":"…","title":"…"?}`（仅写开关开时注册） | `201 {"blockId":"…","canvasId":"…"}` |
 
 - `/v1/search`：`query` 空/缺 → 400；`limit` 缺省 20、夹到 1–50；`tag` 只能在允许范围内**进一步收窄**——若配置是 `.tags([A])` 而请求 `tag: B` → 超范围 → 403 `scope_denied`；`tag` 为已删除标签 → 400 `unknown_tag`。归档画布永不返回。
 - `/v1/ask`：`question` 空白/超 2000 字 → 400；无 `tag` 收窄参数、无阈值/模型覆盖参数（只按服务配置的范围 + `~/.mangoy/rag/config.json` 的 RAG 参数；要收窄用 `/v1/search` 或改设置）；模型故障（裁判或回答）→ 502 `model_failed`（带可读原因）；拒答是**正常 200 结果**，不是 HTTP 错误；范围为空 / 零命中 → 200 `refused/no_hits`；裁判全不通过 → 200 `refused/no_relevant`（`gate.kept == 0`）。
-- `/v1/canvases/{canvasId}/blocks`（写，§9 #6）：`allowWrite == false` → 403 `write_disabled`（端点存在但拒绝）；`text` 空白/超 8000 字 → 400；画布不存在 → 404 `canvas_not_found`；归档画布 → 409 `canvas_archived`；成功 → 走 `CanvasStore.addBlock(kind: .text, frame: 自动落位, title:, text:, origin: .agent(session: serviceSessionID))`，`serviceSessionID` 为本次开启服务时生成的 UUID（复用 `Origin.agent(session:)`，**不新增 Origin case**，D2 不变）；落位复用 `CanvasLayoutPacker`/既有自由位逻辑，保证不越画布边界、不重叠已用面积；每次写入自成一个 ChangeSet，可在对应画布 `⌘Z` 撤销。
 - 未知路径 → 404 `not_found`；方法不对 → 405 `method_not_allowed`（带 `Allow` 头）；非法 JSON → 400 `bad_json`；超大 body → 413 `payload_too_large`；并发 ask → 429 `busy`。
 
 ### 4.4 调用记录
@@ -401,26 +398,25 @@ public struct ServiceConfig: Codable, Hashable, Sendable {
 
 ```swift
 public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
-    public enum Kind: String, Codable, Sendable { case search, ask, write, health, other }
+    public enum Kind: String, Codable, Sendable { case search, ask, health, other }
     public enum Outcome: String, Codable, Sendable { case ok, refused, denied, failed }
 
     public let id: UUID
     public let at: Date
     public let client: String      // X-MangoY-Client 优先 → User-Agent 首个 product token → "未知应用"；截 60 字
     public let kind: Kind
-    public let query: String?      // search.query / ask.question / write.text 前 200 字；鉴权失败不解析 body → nil
+    public let query: String?      // search.query / ask.question 前 200 字；鉴权失败不解析 body → nil
     public let scope: String       // 「全部非归档画布」/「标签：知识管理、Agent」
     public let outcome: Outcome
-    public let detail: String?     // 「12 条命中」「回答 · 3 条引用」「拒答 · 无依据」「401 口令无效」「502 模型失败」「403 超出允许范围」「写入 1 块」
+    public let detail: String?     // 「12 条命中」「回答 · 3 条引用」「拒答 · 无依据」「401 口令无效」「502 模型失败」「403 超出允许范围」
     public let durationMS: Int
-    public let canvasID: CanvasID? // 仅 write 记目标画布
 }
 ```
 
 - **记录范围**：每个到达 `/v1/*` 的请求各一条——包括 401（`outcome: .denied`，`detail: "401 口令无效"`，`client` 按头尽力解析、**不解析 body、不记 query**）、403、400、404、413、429、502；`/v1/health` 也记（`kind: .health`，`detail: "OK"`）。
 - **绝不记录**：token / `Authorization` 头 / 完整请求头 / `ChatReply.reasoning` / 证据全文 / 模型原文；`query` 只截前 200 字且来源是 body 或 URL 路径参数（canvasId），不含头部。
 - **来源应用解析**：`client(from:)` 纯函数：`X-MangoY-Client`（非空，截 60）优先；否则 `User-Agent` 取首个 `product/version` 的 product（`curl/8.4.0` → `curl`、`python-requests/2.32.0` → `python-requests`）；否则「未知应用」。单测覆盖。
-- **设置页「最近调用」**：最近 50 条倒序；行 = 相对时间（悬停显示绝对时间）+ 来源应用 + 类型徽标（搜索 / 提问 / 写入 / 健康检查）+ 读取范围 + 结果徽标（成功 / 已拒答 / 拒绝 / 失败）+ 展开看查询摘要与耗时；顶部「清空记录」（二次确认）；空态「暂无」。列表只在设置页，不打断主工作台（PRD 原型：「最近调用 · 暂无」）。
+- **设置页「最近调用」**：最近 50 条倒序；行 = 相对时间（悬停显示绝对时间）+ 来源应用 + 类型徽标（搜索 / 提问 / 健康检查）+ 读取范围 + 结果徽标（成功 / 已拒答 / 拒绝 / 失败）+ 展开看查询摘要与耗时；顶部「清空记录」（二次确认）；空态「暂无」。列表只在设置页，不打断主工作台（PRD 原型：「最近调用 · 暂无」）。
 
 ### 4.5 设置页「开放服务」
 
@@ -429,8 +425,7 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
   1. **本地知识服务**：状态行 `已关闭 · 其他应用无法访问` / `运行中 · 监听 127.0.0.1:8787`（图标 + 颜色 + 文字三重表达，不只靠颜色）；说明「仅本机访问，不开放到局域网或公网。」；`Toggle 开启本地服务`；端口输入（1024–65535，运行中禁用）。
   2. **访问口令**（仅运行中显示）：遮蔽值 +「显示」/「复制」/「重新生成」；说明「每次开启都会生成一个新口令，关闭服务或退出应用后失效。不要把它写进画布、会话或发给别人。」
   3. **允许读取**：单选 `全部非归档画布` / `仅指定标签` + 标签 chips 多选（仅后者显示；至少选 1 个，否则开关禁用并说明「先选至少一个标签」）；文案「应用内搜索和提问读取同一套本地知识；这里只约束外部调用能读哪些画布。」
-  4. **允许写入（默认关）**：`Toggle 允许其他应用追加内容块`，默认关；读取关闭时此开关禁用；文案「只能向非归档画布追加文本块，每次写入自成一个 ChangeSet（一轮变更），可在对应画布 ⌘Z 撤销；不能修改或删除已有内容。」
-  5. **最近调用**：列表 + 清空；空态「暂无」；底部小字「调用记录只存在本机 `~/.mangoy/service/calls.jsonl`，不记录访问口令。」
+  4. **最近调用**：列表 + 清空；空态「暂无」；底部小字「调用记录只存在本机 `~/.mangoy/service/calls.jsonl`，不记录访问口令。」
 - 不在主工具栏 / 模式切换上加开关入口；设置入口沿用现有 `⌘,` 与菜单项。
 
 ---
@@ -438,10 +433,10 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 ## 5. 数据流与线程
 
 - **应用内提问**：`SearchPane`「提问」→ `WorkspaceModel.submitAsk()` → `RAGCoordinator`（App 层）：取 Keychain key + `RAGSettingsModel` 的 `RAGConfig` 快照 → Core `Retriever.retrieve(question:scope:config:)`（读投影 FTS，候选池）→ `RelevanceGate.judge(...)`（`gateEnabled` 时，一次 flash 批量判）→ `RAGAnswerEngine.answer(...)`（调 `TextCompleter`，证据来自 `kept`）→ 校验 / 重编号 / 拒答五闸 → 更新 `askPhase` → `AskResultView`；点引用 → `jump(to:on:)`（P4 既有，跳前查块仍在）。
-- **外部调用**：`LoopbackServer` 收字节 → 组 `HTTPRequest` → `LocalService.handle` → 鉴权（常量时间比 token）→ 解析 / 校验 JSON → 取 `ServiceConfig.readScope` 得 `AskScope`（请求参数只能收窄）+ 当前 `RAGConfig` 快照 → `CanvasStore.search` / `RelevanceGate` / `RAGAnswerEngine` / `addBlock` → 写 `CallLogStore` → `HTTPResponse` → 序列化写回。
+- **外部调用**：`LoopbackServer` 收字节 → 组 `HTTPRequest` → `LocalService.handle` → 鉴权（常量时间比 token；`/v1/health` 免鉴权）→ 解析 / 校验 JSON → 取 `ServiceConfig.readScope` 得 `AskScope`（请求参数只能收窄）+ 当前 `RAGConfig` 快照 → `CanvasStore.search` / `RelevanceGate` / `RAGAnswerEngine` → 写 `CallLogStore` → `HTTPResponse` → 序列化写回。
 - **配置流**：设置页「库内问答」改控件 → `RAGSettingsModel`（clamp）→ `RAGConfigStore.save`（`~/.mangoy/rag/config.json`，原子写）→ 下一次应用内提问 / `/v1/ask` 取新快照；进行中的请求不受影响。写盘失败保留内存值并在页面显示黄字。
 - **线程纪律**：`CanvasStore`（含投影读）只在 `@MainActor` 上访问；`LocalService` 的异步 handler 用 `await MainActor.run { … }` 包住读写，模型调用（`ChatClient.complete`）与 socket I/O 不占主线程。写画布走既有 `apply` → `revision` 变化 → `WorkspaceModel.didChangeRevision()` 刷新画布库 / 搜索 / 图谱。
-- **事件流零污染**：应用内问答、`/v1/search`、`/v1/ask` 都不追写任何 `events.jsonl`；仅 `/v1/canvases/{id}/blocks` 成功写入时按既有 `CanvasCommand.addBlock` 落一条 `block.add`（`origin: agent:<serviceSession>`）。
+- **事件流零污染**：应用内问答、`/v1/search`、`/v1/ask` 都不追写任何 `events.jsonl`（P5.2 不开放外部写入，§9 #6）。
 - **范围互不串**：应用内提问用搜索面自己的范围条（含归档 / 标签）；`ServiceConfig.readScope` 只约束外部调用，两者不互相读取。
 
 ---
@@ -457,7 +452,7 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 | App `RAGCoordinator`（或 `AgentSession` 同层服务对象） | 组装 `CanvasStore` + Keychain key + `ChatClient` + `RAGConfig` 快照 + `RelevanceGate` + `RAGAnswerEngine`；无 key 报 `modelUnavailable`；取消传递到 `Task` |
 | App `RAGSettingsModel`（新） | `@Published var config: RAGConfig`（启动从 `RAGConfigStore` 载入）；修改 → clamp → 保存并发布；`LocalService` 每次 `/v1/ask` 从这里取快照 |
 | App `SearchPane` | 顶部「搜索 / 提问」segmented；搜索内容沿用；提问分支切到 `AskResultView`；范围条共用；`⌘↵` 提交 |
-| App 新视图 | `AskResultView.swift`（回答 / 冲突 / 引用列表 / 拒答 / 相近内容 / 失败 / 进度 / 复制）、`RAGSettingsPage.swift`（四张卡片 + 恢复默认）、`ServiceSettingsPage.swift`（五张卡片 + 最近调用列表）；三文件需登记 `project.pbxproj` |
+| App 新视图 | `AskResultView.swift`（回答 / 冲突 / 引用列表 / 拒答 / 相近内容 / 失败 / 进度 / 复制）、`RAGSettingsPage.swift`（四张卡片 + 恢复默认）、`ServiceSettingsPage.swift`（四张卡片 + 最近调用列表）；三文件需登记 `project.pbxproj` |
 | App `LocalServiceController` | `NWListener` 生命周期、`ServiceState` 发布、token 生成与内存持有、端口占用 → 失败态、配置绑定、退出停止；App 启动只加载配置不自动开启 |
 | App `SettingsView` | `SettingsCategory` 加 `.rag`（库内问答）与 `.service`（开放服务），顺序 `通用 / 模型 / 库内问答 / 数据 / 开放服务 / 关于`；其余分类不变 |
 | 菜单 / 状态 | 不加主工具栏入口；`mangoyApp.swift` 退出时停服务；不做「服务运行中」菜单栏常驻图标（§9 可议） |
@@ -509,10 +504,10 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 
 23. **鉴权**：无 `Authorization` / 非 `Bearer` / 错口令 / 旧口令（重新生成后）→ 401，响应体不含任何画布标题、块正文、答案文本；正确口令 → 200；token 不出现在响应任何字段。
 24. **范围**：`readScope = .tags([A])`：`/v1/search`、`/v1/ask` 只回带 A 的画布；请求 `tag: B` → 403 `scope_denied`；`tag: <不存在的 id>` → 400 `unknown_tag`；`readScope = .tags([])` → `/v1/search` 空、`/v1/ask` 200 refused（`no_hits`）；归档画布永不出现。
-25. **HTTP 形状**：`/v1/search` 缺 `query` / 空 `query` → 400；`limit` 0 / 999 → 夹到 1–50；`/v1/ask` 空白 / 超长 question → 400；请求带 `threshold`/`model` 等多余覆盖字段 → 忽略（不可覆盖本机设置）；`/v1/ask` 响应含 `gate`（answered）或 `refused` 带 `reason ∈ no_hits|no_relevant|insufficient|no_valid_citations`；未知路径 → 404；错方法（`GET /v1/ask`）→ 405 + `Allow`；坏 JSON → 400；body > 64 KB → 413；`/v1/health` 返回版本与 capabilities（`write` 随开关变化）；响应头含 `Cache-Control: no-store`、无 CORS 头。
-26. **调用记录**：成功 search / ask（answered / refused 各一）/ 401 / 403 / 400 / 404 各写一条，字段齐（`at` / `client` / `kind` / `query` / `scope` / `outcome` / `detail` / `durationMS`）；401 记录 `query == nil`；`query` 截 200 字；`client(from:)` 三路（`X-MangoY-Client` 优先、`User-Agent: curl/8.4.0` → `curl`、空 → `未知应用`）；把 token 明文传进请求与配置后，**序列化整条记录并全文件搜索 token 字符串 = 0 命中**；坏行跳过；重启（新 `CallLogStore` 同路径）能读回；`clear()` 后为空。
+25. **HTTP 形状**：`/v1/search` 缺 `query` / 空 `query` → 400；`limit` 0 / 999 → 夹到 1–50；`/v1/ask` 空白 / 超长 question → 400；请求带 `threshold`/`model` 等多余覆盖字段 → 忽略（不可覆盖本机设置）；`/v1/ask` 响应含 `gate`（answered）或 `refused` 带 `reason ∈ no_hits|no_relevant|insufficient|no_valid_citations`；未知路径 → 404；错方法（`GET /v1/ask`）→ 405 + `Allow`；坏 JSON → 400；body > 64 KB → 413；`/v1/health` 免 token 返回版本与 capabilities（`search` / `ask` 为 true，无 `write`）；响应头含 `Cache-Control: no-store`、无 CORS 头。
+26. **调用记录**：成功 search / ask（answered / refused 各一）/ 401 / 403 / 400 / 404 各写一条，字段齐（`at` / `client` / `kind` / `query` / `scope` / `outcome` / `detail` / `durationMS`）；401 记录 `query == nil`、`kind` 按路由；`query` 截 200 字；`client(from:)` 三路（`X-MangoY-Client` 优先、`User-Agent: curl/8.4.0` → `curl`、空 → `未知应用`）；把 token 明文传进请求与配置后，**序列化整条记录并全文件搜索 token 字符串 = 0 命中**；坏行跳过；重启（新 `CallLogStore` 同路径）能读回；`clear()` 后为空。
 27. **服务配置与端口**：`ServiceConfigStore` 往返一致；损坏 JSON → 默认值；端口 80 / 70000 被拒；`ServiceConfig` 写后新实例读回；服务开关无持久化字段（重启默认关由控制器单测/断言保证）。
-28. **写能力（若拍板）**：`allowWrite == false` → 403 `write_disabled` 且 store 无新事件；`true` → 201、画布块数 +1、事件 `block.add` 的 `origin == .agent(session: serviceSession)`、相邻两次写入的 origin 相同、自成一 ChangeSet 且 `undo` 可撤、FTS 能搜到新块；归档画布 → 409；不存在画布 → 404；空 / 超 8000 字 → 400；新块 `frame` 在画布边界内且不与既有块完全重叠。
+28. **【不在 P5.2】** 写能力（2026-12-15 拍板不做，§9 #6）：不注册 `/v1/canvases/{id}/blocks`、`ServiceConfig` 无 `allowWrite`、`capabilities` 无 `write`；`/v1/canvases/...` → 404。未来若重启，走既有 `CanvasCommand` → `ChangeSet` 并重新列验收。
 29. **纪律**：每条新断言先造一次红（改坏实现 → 确认红的恰好是它 → 还原）。
 
 ### 7.2 真机手测
@@ -527,13 +522,13 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 | 6 | 提问进行中点「取消」 | 立即回 idle，输入不丢；切回画布面不打断其他功能 |
 | 7 | 设置 → 库内问答：看默认值与卡片；阈值 6→10 后再问同一问题；调召回数 / 证据段数；切回答模型；「恢复默认」；破坏 `~/.mangoy/rag/config.json` 后重启 | 默认值正确；调高阈值后更易拒答（`no_relevant`），调低/恢复后恢复；段数上限生效；模型变化在底部文案体现；坏文件启动回默认不崩；恢复默认回 §3.4 默认值 |
 | 8 | 设置 → 开放服务 首次打开 | 默认「已关闭」；`lsof -iTCP:8787` 无输出；页面说明与默认值正确 |
-| 9 | 开启服务，复制口令后 `curl -H "Authorization: Bearer <token>" http://127.0.0.1:8787/v1/health` | 状态显示 `127.0.0.1:8787`；health 200；无 token / 错 token → 401 且 body 无库内容；口令默认遮蔽，点「显示」才明文 |
+| 9 | 开启服务，`curl http://127.0.0.1:8787/v1/health`（不带 token）；再带口令 `curl -H "Authorization: Bearer <token>" http://127.0.0.1:8787/v1/health` | 状态显示 `127.0.0.1:8787`；health 200（免 token，body 只有版本与 capabilities）；带 token 也 200；无 token 调 `/v1/search` / `/v1/ask` 或错 token → 401 且 body 无库内容；口令默认遮蔽，点「显示」才明文 |
 | 10 | 带 `X-MangoY-Client: TestApp` 调 `/v1/search` 与 `/v1/ask`（含一个拒答问题） | JSON 形状与 §4.3 一致（含 `gate`）；ask 引用可核对；设置页「最近调用」出现三条记录，来源应用 TestApp，拒答那条标「已拒答」；改「库内问答」阈值后 `/v1/ask` 结果跟着变 |
 | 11 | 允许读取改「仅指定标签：X」后再调 | 只返回带 X 的画布；问标签外内容 → 已拒答；请求 `tag: <其他标签>` → 403 |
 | 12 | 用 `python3 -m http.server 8787` 占住端口后开服务 | 不启动、提示端口被占用、开关仍为关；改端口可开；画布 / 搜索 / 图谱正常 |
 | 13 | 关掉开关 | `curl` 连接被拒；重新开启后是新口令，旧 token → 401；最近调用保留 |
-| 14 | 重启 App | 服务默认关闭、不自动监听；端口 / 允许读取 / 写开关记住；库内问答参数记住；界面不显示旧口令 |
-| 15 | （若做写）开写开关后 `curl -X POST http://127.0.0.1:8787/v1/canvases/<id>/blocks` | 画布出现新文本块、不越界不重叠、`⌘Z` 可撤、搜索/提问能命中；调用记录有「写入」；关写开关 → 403 |
+| 14 | 重启 App | 服务默认关闭、不自动监听；端口 / 允许读取记住；库内问答参数记住；界面不显示旧口令 |
+| 15 | （§9 #6 已拍板不做）写能力 | 不验收；`POST /v1/canvases/<id>/blocks` → 404，事件流不因外部调用增行 |
 | 16 | 文件级检查：`grep` 当前口令字符串于 `~/.mangoy/**/events.jsonl`、`agent-trace.jsonl`、画布正文、`service/calls.jsonl`、窗口错误文案 | 零命中；重启后旧口令也不在磁盘上 |
 
 ---
@@ -549,11 +544,11 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 | 问句里的高频词召回一堆无关块 | 中 | OR + bm25 + 每画布上限 4 → **批量 LLM 相关性筛选（阈值 6）**挡掉；仍由回答/引用校验兜底；调高阈值可更严 |
 | 提问延迟（裁判 + 回答两次调用，约 4–10s）与 UI 卡顿 | 中 | flash + thinking 关、候选 ≤ 24、每条截 360 字、单次批量裁判；进度分两段 + 可取消；`CanvasStore` 读写限主线程、模型与 socket 在后台 |
 | 成本 / 上下文超长 | 低 | 单 ask 至多 1 次裁判 + 1 次回答 + 各自最多 1 次修复重试；证据 ≤ 6000 字；默认 flash；无工具循环；裁判成本约为回答零头 |
-| 同机任意进程都能连 `127.0.0.1` | 中（D7 已认） | 默认关 + 一次性口令 + 默认只读 + 写单开 + 调用记录可见；文档与界面都不宣称"仅本机=安全" |
+| 同机任意进程都能连 `127.0.0.1` | 中（D7 已认） | 默认关 + 一次性口令 + 只读（无写入口，§9 #6）+ 调用记录可见；文档与界面都不宣称"仅本机=安全" |
 | 口令泄漏（日志 / 错误 / 画布 / 调用记录） | 高 | token 只存内存；记录、错误、响应均不含口令；单测 #26 全记录搜 token = 0 命中；手测 #16 文件级检查 |
-| 服务线程与画布状态竞争 | 中 | `CanvasStore` 只在 `@MainActor` 访问；`LocalService` 异步 handler 用 `await MainActor.run`；`CallLogStore` 串行 actor；写入走既有 `apply` |
+| 服务线程与画布状态竞争 | 中 | `CanvasStore` 只在 `@MainActor` 访问；`LocalService` 异步 handler 用 `await MainActor.run`；`CallLogStore` 串行 actor；不开放外部写入 |
 | 端口被占用 / 改端口犯错 | 低 | `EADDRINUSE` 明确失败态 + 可改端口重开 + 不影响其它功能；端口范围校验 |
-| 写入能力放大破坏面 | 中 | 只追加文本块、不开放改删、自成一 ChangeSet 可撤销、默认关、读取关闭时禁用；调用记录留痕；可拍板砍掉（§9 #6） |
+| 写入能力放大破坏面 | 低（已砍掉） | 2026-12-15 拍板写能力不进 P5.2（§9 #6），对外只读；未来若重启写能力另开设计 |
 | 两套范围被误解（以为改「允许读取」会影响应用内搜索/提问） | 低 | 卡片文案写明「只约束外部调用」；应用内提问只读搜索面自己的范围条；两者不共享状态；「库内问答」参数则是两处共用（卡片写明） |
 | 应用内提问与右栏 Agent 会话混淆 | 低 | 入口只在搜索面「提问」页签；右栏保持每画布 session 语义；问答不写 trace / 不占预算 |
 
@@ -565,10 +560,10 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 2. **本地小模型（Qwen）**：建议**本轮不引入**，继续 `DeepSeek flash` 默认（`pro` 可在设置页选），用 `TextCompleter` 留缝（`EmbeddingProvider` 随 P5.1c 冻结）；"本地 Qwen / 完全离线"另开评估（体积 / 内存 / 冷启动 / 离线承诺）。若必须完全离线，P5.1 就要改成「FTS + 抽取式回答（无生成）」，需单独立项。
 3. **应用内提问入口**：建议**搜索面顶部「搜索 | 提问」页签 + `⌘↵` 提交**（与 PRD 原型一致，不新增一级面、不动三栏与右栏语义）。备选：右栏 Agent 面板加"问全库"模式——会打破"每画布一个 session"的模型，不建议。
 4. **回答是否落盘 / 可否转画布**：建议**不落盘、不自动建画布 / 块 / 关联**，内存态 + 可复制，引用跳转走既有 `jump`。理由：回答不是画布状态、没有独立真相源；要留就手动复制到画布，等闭环跑顺再谈"答案变画布"。
-5. **对外协议**：建议 **HTTP JSON + Bearer token，只 bind `127.0.0.1`，端点 `/v1/health`、`/v1/search`、`/v1/ask`（写开关时加 `/v1/canvases/{id}/blocks`）**；`/v1/health` **也要 token**（统一口径、少一个无鉴权面）。不做 MCP / SSE / 流式 / CORS；MCP 适配留到 P6 作薄适配层。
-6. **写能力是否进 P5.2**：建议**做最小写：只追加文本块**（单块、1–8000 字、走 `addBlock`、`origin = .agent(session:)` 用本次开启生成的 UUID、自成一 ChangeSet 可撤销、默认关、独立开关）。D7 已写"写能力要单独开"，没有写入口这条开关无处落地；若想缩范围，砍掉写只留只读（search/ask/health），把写推到 P6。
+5. **对外协议（2026-12-15 已拍板）**：**HTTP JSON + Bearer token，只 bind `127.0.0.1`，端点只有 `/v1/health`、`/v1/search`、`/v1/ask`**；**`/v1/health` 不要 token**（只返回版本与 capabilities，不含任何库内容；拍板优先于原建议的统一鉴权）。不做 MCP / SSE / 流式 / CORS；MCP 适配留到 P6 作薄适配层。
+6. **写能力是否进 P5.2（2026-12-15 已拍板）**：**不进 P5.2**。只暴露只读搜索/提问接口（`/v1/health`、`/v1/search`、`/v1/ask`），不做 `/v1/canvases/{id}/blocks`、不设 `allowWrite`、`capabilities` 不含 `write`；写能力未来另议（届时走既有 `CanvasCommand` → `ChangeSet`，`Origin.agent(session:)`，并重新列验收）。
 7. **调用记录存放与保留**：建议 `~/.mangoy/service/calls.jsonl`（不混画布事件流、不进 SQLite——它不是投影、不该被 D1 重放）；文件 > 1 MB 时保留最近 500 条重写；设置页展示最近 50；`clear` 清空；401 / 403 也记（不记 query）。
-8. **重启行为**：建议**开关不持久化、重启必关**（D7 默认关），端口 / 允许读取 / 写开关持久化、下次开启沿用；每次开启生成新口令。备选：重启自动恢复上次开启状态——违背"默认关闭"字面，不建议。
+8. **重启行为**：建议**开关不持久化、重启必关**（D7 默认关），端口 / 允许读取持久化、下次开启沿用；每次开启生成新口令。备选：重启自动恢复上次开启状态——违背"默认关闭"字面，不建议。
 9. **允许读取粒度**：建议**「全部非归档画布」/「仅指定标签（多选）」**两档，不做目录（产品里没有目录对象，P4 已明确）。标签被删/失效的 id 自动清理并提示重选；清理后为空则开关禁用（绝不退化成"全部"）。
 10. **回答模型与思考档**：建议默认 **flash + thinking 关**（回答短、延迟敏感；稳定性靠 JSON + 引用校验 + 拒答闸），并在 设置 → 库内问答 开放：回答模型（flash / pro）、回答思考强度（关/低/高/最高）、相关性筛选模型（flash / pro，默认 flash 固定 thinking 关）；`Options.maxTokens` 回答 1200 / 裁判 800 保持常量。
 11. **拒答时是否展示"相近内容"**：建议**最多 3 条原样命中列表**，区域标题写「找到的相近内容（未生成回答）」、可点跳回；不展示模型对这些片段的任何解释。完全空白不利用户改写问题，展示过多又会制造"像是有答案"的错觉。
@@ -584,8 +579,8 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 | **P5.1a** | Core `RAG/`：`AskScope`、`RAGConfig` / `RAGConfigStore`、`Retriever`（OR 召回 / 范围 / `recallLimit` / `perCanvasLimit`）、`RelevanceGate`（批量裁判 / 阈值 / 解析校验与修复重试 / `gateEnabled`）、`TextCompleter` 适配、`RAGAnswerEngine`（回答 prompt、证据预算、拒答五闸、引用抽取与重编号、冲突校验、修复重试）+ 假 completer 单测 | §7.1 #1–#21 绿 |
 | **P5.1b** | App：`RAGCoordinator` + `RAGSettingsModel` + `WorkspaceModel.ask*` + `SearchPane`「搜索 / 提问」页签 + `AskResultView`（answered / 冲突 / 引用跳转 / 拒答 / 相近内容 / 失败 / 进行中 / 取消 / 复制）+ `RAGSettingsPage`（设置 → 库内问答）+ 范围条共用 + pbxproj 登记 | 手测 #1–#7 过；提问前后 `events.jsonl` 不增行 |
 | **P5.1c** | ~~内置 `NLEmbedding` 试用 + 向量表 + 混合召回 + 开关与降级~~ | **已冻结（2026-12-15）**：不做，不作为出口；纯 FTS + LLM 路线交付（见 §11） |
-| **P5.2a** | Core `Service/`：`ServiceConfig(Store)`、`ServiceToken`、`LocalService`（路由 / 鉴权 / 范围 / 错误 / 记录；接 `RAGConfig` 快照 + `RelevanceGate` + `RAGAnswerEngine`）、`CallLogStore`、`ServiceCall`、写块（若拍板）+ 纯 handler 单测 | §7.1 #23–#28 绿 |
-| **P5.2b** | App：`LoopbackServer` 接入 + `LocalServiceController`（开关 / 端口占用 / 状态 / 口令生命周期）+ 设置「开放服务」页 + 最近调用面板 + 写开关 + pbxproj 登记 | 手测 #8–#16 过（含 `curl` 与 `lsof`） |
+| **P5.2a** | Core `Service/`：`ServiceConfig(Store)`（无 `allowWrite`）、`ServiceToken`、`HTTPRequest` / `HTTPResponse`、`LocalService`（路由 / 鉴权（health 免 token）/ 范围 / 错误 / 记录；接 `RAGConfig` 快照 + `RelevanceGate` + `RAGAnswerEngine`）、`CallLogStore`、`ServiceCall` + 纯 handler 单测 | §7.1 #23–#27 绿（#28 不在 P5.2） |
+| **P5.2b** | App：`LoopbackServer` 接入 + `LocalServiceController`（开关 / 端口占用 / 状态 / 口令生命周期）+ 设置「开放服务」页（四张卡片） + 最近调用面板 + pbxproj 登记 | 手测 #8–#14、#16 过（含 `curl` 与 `lsof`）；#15 不验收 |
 | **P5.2c** | 收尾：`docs/P5-functional-design.md` 状态行与落地记录、`CHANGELOG` / `README`、门禁全绿、走查 | §7.2 全表过；门禁绿后停下等拍板 commit |
 
 ---
@@ -618,3 +613,15 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 - **理由**：① 纯 FTS OR 宽召回 + 二次 LLM 相关性筛选已是完整链路，裁判只需一次 flash 调用；② 向量召回主要补"同义改写/近义词"，目前不是主要瓶颈，却要维护向量表同步、模型/维度版本、重建、探测降级与 RRF 合并一整条派生数据链；③ 不引外部 embedding、不引本地小模型的前提下，语义收益/成本比不划算。
 - **落地清理（随 P5.1b 一起）**：设置页删掉禁用态「启用内置语义召回」开关与不可用状态行；`AskResultView` 范围行固定显示「· 按关键词检索」；`RAGConfig.semanticRecallEnabled` 保留作配置兼容（默认 false、UI 不暴露、引擎不消费）；文档 §3.1 / §3.4 / §7.1 #22 / §8 / §10 同步标记冻结。
 - **重启条件**：真实使用中反复出现"明显知道库里有，但换了个说法就零命中/拒答"；届时先评估**LLM 查询扩词**（零本地依赖、可单测）是否能解决，再考虑是否重启向量召回。
+
+### P5.2a（Core `Service/`，已完成，门禁 347 cases 绿）
+
+- 新增 `MangoYCore/Sources/MangoYCore/Service/`：
+  - `ServiceConfig.swift`：`ServiceReadScope { allActive, tags }`、`ServiceConfig { port, readScope }`（**无 `allowWrite`、无开关字段**）、`ServiceConfigStore`（`~/.mangoy/service/config.json`，支持 `MANGOY_HOME`；原子写；坏文件/缺字段/越界端口回默认；`1024...65535` 校验抛 `ServiceConfigError.invalidPort`；`pruned(validTagIDs:)` 清已删标签，`tags([])` 保留为空集）。
+  - `ServiceModels.swift`：`ServiceToken`（`SecRandomCopyBytes` 32 字节 → 43 字 base64url；常量时间比较）、`HTTPRequest` / `HTTPResponse`（JSON 固定 `Content-Type` / `Cache-Control: no-store` / `X-Content-Type-Options: nosniff`，不设 CORS）、`ServiceCall`（`Kind { search, ask, health, other }`、`Outcome { ok, refused, denied, failed }`、`client(from:)` 三路、`truncatedQuery` 200 字）。
+  - `CallLogStore.swift`：actor，`~/.mangoy/service/calls.jsonl` append-only；`append` / `recent(limit:)` 倒序 / `all` / `clear`；坏行跳过并计数；> 1 MB 保留最近 500 条重写；写失败只打日志。
+  - `LocalService.swift`：纯处理器 `handle(_:) async -> HTTPResponse`。`GET /v1/health` **免 token**（`capabilities` 只有 `search` / `ask`）；其余 `/v1/*` Bearer 常量时间校验 → 401；body > 64 KB → 413；`POST /v1/search`（`query` 必填、`limit` 夹 1–50、`tag` 只能收窄：越范围 403 `scope_denied`、不存在 400 `unknown_tag`；返回 `hits` 带 `score` + `scope`）；`POST /v1/ask`（`question` 空白/超 2000 字 → 400；多余覆盖字段忽略；按 `ServiceConfig.readScope` + 当前 `RAGConfig` 快照走 `RAGAnswerEngine`；answered 含 `gate` / `citations` / `conflicts` / `usage` / `model`，refused 为 200 + `reason ∈ no_hits|no_relevant|insufficient|no_valid_citations`；模型问题 → 502 `model_failed`；并发 ask → 429 `busy`）；未知路径 404、错方法 405 + `Allow`、坏 JSON 400；每个到达 `/v1/*` 的请求（含 health / 401）各写一条调用记录，401 `query == nil`，记录绝不含 token；`LazyCompleter` 保证零命中/空范围不碰模型（无 key 不误报 502）。`ServiceSearch` 走投影 FTS（AND 语义 + score）并用允许画布集合收窄；归档画布永不出现在结果里。
+- 新增 `MangoYCore/Tests/MangoYCoreTests/ServiceTests.swift`：8 个用例覆盖 §7.1 #23–#27（鉴权与 health 免 token / 范围与 403·400·空标签集 / HTTP 形状与 limit 夹值·404·405·413·坏 JSON / ask 各拒答与忽略覆盖字段·502 / 调用记录字段·截断·token 不落盘 / CallLogStore 坏行·重启·清空 / 配置往返·损坏·端口校验·清理标签 / `client(from:)` 与 token 生成），19 条变异造红全部 RED-OK。
+- 与正文的口径差异：`/v1/search` 用 `SearchIndex` 的 AND 语义（与 App 内搜索一致），带 `score = -bm25`（短查询 LIKE 记 1）；`/v1/ask` 的 `question` 上限 2000 与 P5.1 一致；`/v1/ask` 的 `gate` 在 refused 时若走过裁判仍返回。文档同步：§4 删写能力（无 `allowWrite` / 写入路由 / 写入卡片）、`/v1/health` 改为免 token、§7.1 #28 改为「不在 P5.2」、§7.2 #9/#15 更新、§9 #5/#6 标已拍板、§10 出口改 #23–#27。
+- 门禁：`./scripts/gate.sh` → step1 PASS 347 cases、step2 PASS warnings=0。
+- 未做（留给后续步）：App 侧 `LoopbackServer`（`NWListener`）/ `LocalServiceController` / 设置「开放服务」页 + 最近调用面板 + pbxproj 登记（P5.2b）；文档收尾 / CHANGELOG / README / 走查（P5.2c）。
