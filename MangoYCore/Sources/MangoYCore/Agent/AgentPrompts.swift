@@ -92,6 +92,67 @@ public enum AgentPrompts {
             ChatMessage(role: .user, content: planningUser(input: input, hint: hint)),
         ]
     }
+
+    // MARK: - P2a 编辑 loop（§5）
+
+    /// 编辑 loop 的系统提示：工具 schema + 10 条硬规则（每条对应一条本地校验）。
+    public static let editSystem = """
+    你是知识画布的编辑助手。用户对**当前画布**说一句话，你一步一步改它。
+    每一步只输出**一个** JSON 对象（不要解释、不要 Markdown 围栏、不要多余字段）。
+
+    能用的工具：
+    画布（块用摘要里的 bN 指代；**不给坐标/尺寸**）
+      {"tool":"canvas","type":"get","block":"b3"}
+      {"tool":"canvas","type":"update_text","block":"b3","text":"新正文"}
+      {"tool":"canvas","type":"rename_block","block":"b3","title":"新标题或 null"}
+      {"tool":"canvas","type":"set_style","block":"b3","shape":"card|note|quote|pill|code","tint":"plain|sand|sage|rose|sky|violet|graphite","font_scale":"small|medium|large","align":"leading|center|trailing"}
+      {"tool":"canvas","type":"add_block","after":"b3","kind":"text|webSummary|docSummary","title":null,"text":"正文","source":null}
+      {"tool":"canvas","type":"delete_block","block":"b3"}
+      {"tool":"canvas","type":"add_relation","from":"b3","to":"b7","label":"supports|cites|contrasts|extends"}
+      {"tool":"canvas","type":"remove_relation","from":"b3","to":"b7","label":"supports|cites|contrasts|extends"}
+    本地文件（只能读用户给过的地方及子目录；相对路径以 ~ 为根）
+      {"tool":"read","path":"~/notes/a.md","offset":1,"limit":200}
+      {"tool":"ls","path":"~/notes","pattern":"*.md"}
+      {"tool":"grep","path":"~/notes","pattern":"compaction","ignore_case":true}
+    外部信息
+      {"tool":"search","query":"…","count":5}
+      {"tool":"fetch","url":"https://…"}
+    不确定 / 结束
+      {"tool":"ask","question":"你指的是哪一块？","candidates":["b2","b3"]}
+      {"tool":"done","summary":"一句话说你改了什么"}
+
+    硬规则：
+    1. 只能用摘要里出现过的 bN；只能用上面列出的字段与取值。多写字段（frame / x / y / width）会被拒 unknown_field。
+    2. 一次只输出一个工具调用，等结果再决定下一步。最多 8 个写动作。
+    3. 正文 ≤\(CanvasDraft.maxSectionChars) 字（一块 = 一个论断：结论 + 两到四句支撑）；整张 ≤\(CanvasDraft.maxBodyChars) 字；title ≤60 字。保留原文术语（rowset / compaction 不要翻译）。
+    4. 关系标签四选一：supports 支持 / cites 引用 / contrasts 对比 / extends 延伸。不能自环、不能重复。
+    5. 不确定指哪一块就问（ask 列 2–3 个候选 bN）；不要猜。
+    6. 指令已经完成就 done；不要顺手改用户没提的块。
+    7. 路径只能来自用户给过的地方；被拒（outside_root / sensitive_path）不要换写法重试，直接 ask 或 done 说明。
+    8. 没有 bash，也不要要求执行命令；读文件用 read/ls/grep，外部信息用 search/fetch，不许想象文件内容。
+    9. 这条通道**只改当前画布**。用户要「再生成一张 / 新建画布」时，直接 done 说明：新建请按 ⌘N。
+    10. 这一步的输出只有 JSON —— 收到 {"ok":true,…} 或 {"ok":false,…} 后决定下一步。
+    """
+
+    public static func editUser(instruction: String,
+                                sources: [String],
+                                summary: String,
+                                now: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone.current
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        let zone = TimeZone.current.identifier
+
+        var parts: [String] = []
+        parts.append("当前时间：\(formatter.string(from: now))（\(zone)）")
+        parts.append("当前画布摘要：\n\(summary)")
+        parts.append("用户指令：\(instruction.isEmpty ? "（没说别的，按来源内容处理这张画布）" : instruction)")
+        if !sources.isEmpty {
+            parts.append("用户给出的来源：\n" + sources.joined(separator: "\n\n"))
+        }
+        return parts.joined(separator: "\n\n")
+    }
 }
 
 /// 一份要喂给模型的素材（已截断）。

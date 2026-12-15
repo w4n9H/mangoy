@@ -214,6 +214,20 @@ public final class CanvasStore {
         return try appendBookkeeping(op: .undo(target), canvasID: canvasID, now: now)
     }
 
+    /// 按 ChangeSet 整组撤销（P2a：编辑 loop 失败要「撤掉本轮」）。
+    ///
+    /// **只在它是撤销栈顶时生效**：栈中间或栈底的一律不撤 —— 否则会把用户之前的一步
+    /// 一起撤错，比"少撤一次"糟得多。不是栈顶就返回 nil，调用方据此决定怎么说。
+    @discardableResult
+    public func undo(target changeSet: UUID, canvasID: CanvasID, now: Date = Date()) throws -> ApplyResult? {
+        guard var stack = undoStacks[canvasID], stack.last == changeSet else { return nil }
+        stack.removeLast()
+        undoStacks[canvasID] = stack
+        redoStacks[canvasID, default: []].append(changeSet)
+        undoneChanges[canvasID, default: []].insert(changeSet)
+        return try appendBookkeeping(op: .undo(changeSet), canvasID: canvasID, now: now)
+    }
+
     @discardableResult
     public func redo(_ canvasID: CanvasID, now: Date = Date()) throws -> ApplyResult? {
         guard var stack = redoStacks[canvasID], let target = stack.last else { return nil }
@@ -747,6 +761,26 @@ public final class TurnBuilder {
 
     public func setStyle(_ style: BlockStyle, for block: BlockID) throws {
         _ = try store.step(.setBlockStyle(block, style), in: self, now: now)
+    }
+
+    /// P2a：改正文（`update_text`）
+    public func updateText(_ text: String, for block: BlockID) throws {
+        _ = try store.step(.updateBlockText(block, text), in: self, now: now)
+    }
+
+    /// P2a：改标题（`rename_block`，`nil` = 清空）
+    public func renameTitle(_ title: String?, for block: BlockID) throws {
+        _ = try store.step(.renameBlockTitle(block, title), in: self, now: now)
+    }
+
+    /// P2a：删块（`delete_block`）
+    public func deleteBlocks(_ blocks: [BlockID]) throws {
+        _ = try store.step(.deleteBlocks(blocks), in: self, now: now)
+    }
+
+    /// P2a：删关系（`remove_relation`）
+    public func removeRelation(_ id: RelationID) throws {
+        _ = try store.step(.deleteRelation(id), in: self, now: now)
     }
 
     public func addRelation(from: BlockID, to: BlockID,

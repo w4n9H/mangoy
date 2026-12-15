@@ -245,6 +245,22 @@ final class WorkspaceModel: ObservableObject {
         }
     }
 
+    /// P2a：按 ChangeSet 整组撤回（编辑 loop 失败/取消时用）。只有它在撤销栈顶才生效。
+    @discardableResult
+    func undo(changeSet: UUID, canvas: CanvasID) -> Bool {
+        do {
+            guard try store.undo(target: changeSet, canvasID: canvas) != nil else { return false }
+            revision += 1
+            editingBlock = nil
+            selection = selection.filter { store.block($0) != nil }
+            atBoundary = false
+            return true
+        } catch {
+            errorMessage = "\(error)"
+            return false
+        }
+    }
+
     func newCanvas() {
         let index = store.canvases(includingArchived: true).count + 1
         // 尺寸档由设置页「通用 → 新建画布尺寸」定（`CanvasSizePreset`），只影响新建；
@@ -447,6 +463,12 @@ final class WorkspaceModel: ObservableObject {
     func setStyle(_ style: BlockStyle) {
         guard let block = singleSelectedBlock, block.style != style else { return }
         apply(.setBlockStyle(block.id, style))
+    }
+
+    /// 对指定块改外观（块上的 ⋯ → 外观弹层用：不依赖当前选中态）
+    func setStyle(_ style: BlockStyle, for id: BlockID) {
+        guard block(id)?.style != style else { return }
+        apply(.setBlockStyle(id, style))
     }
 
     func bringForward() { reorder(by: 1) }

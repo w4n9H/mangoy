@@ -22,6 +22,7 @@
 		A10000000000000000000055 /* AgentInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000054 /* AgentInstaller.swift */; };
 		A10000000000000000000057 /* AgentSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000056 /* AgentSession.swift */; };
 		A10000000000000000000059 /* AgentInputBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000058 /* AgentInputBar.swift */; };
+		A1000000000000000000005B /* BlockAppearancePopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000005A /* BlockAppearancePopover.swift */; };
 		A10000000000000000000022 /* MangoYCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000021 /* MangoYCore */; };
 /* End PBXBuildFile section */
 
@@ -41,6 +42,7 @@
 		A10000000000000000000054 /* AgentInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentInstaller.swift; sourceTree = "<group>"; };
 		A10000000000000000000056 /* AgentSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSession.swift; sourceTree = "<group>"; };
 		A10000000000000000000058 /* AgentInputBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentInputBar.swift; sourceTree = "<group>"; };
+		A1000000000000000000005A /* BlockAppearancePopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlockAppearancePopover.swift; sourceTree = "<group>"; };
 		A10000000000000000000008 /* mangoy.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = mangoy.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -90,6 +92,7 @@
 				A10000000000000000000054 /* AgentInstaller.swift */,
 				A10000000000000000000056 /* AgentSession.swift */,
 				A10000000000000000000058 /* AgentInputBar.swift */,
+				A1000000000000000000005A /* BlockAppearancePopover.swift */,
 			);
 			path = mangoy;
 			sourceTree = "<group>";
@@ -185,6 +188,7 @@
 				A10000000000000000000055 /* AgentInstaller.swift in Sources */,
 				A10000000000000000000057 /* AgentSession.swift in Sources */,
 				A10000000000000000000059 /* AgentInputBar.swift in Sources */,
+				A1000000000000000000005B /* BlockAppearancePopover.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

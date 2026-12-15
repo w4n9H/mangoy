@@ -20,6 +20,8 @@ struct BlockCardView: View {
     @State private var contentHeight: CGFloat = 0
     /// 长文折叠（视图态，不进事件流：重开画布恢复展开，§7.8）
     @State private var expanded = false
+    /// 外观弹层（原右栏检查器的一段，P2a UI 改版收进块菜单）
+    @State private var showAppearance = false
 
     private var zoom: CGFloat { model.zoom }
     private var isSelected: Bool { model.selection.contains(block.id) }
@@ -77,6 +79,10 @@ struct BlockCardView: View {
                 DispatchQueue.main.async { editingFocused = true }
             }
             .onHover { hovering = $0 }
+            .popover(isPresented: $showAppearance, arrowEdge: .bottom) {
+                BlockAppearancePopover(block: block)
+                    .environmentObject(model)
+            }
             .onPreferenceChange(BlockContentHeightKey.self) { height in
                 guard !isGroup else { return }
                 let rounded = height.rounded()
@@ -107,6 +113,11 @@ struct BlockCardView: View {
             Button("查看来源…") {}
                 .disabled(true)
                 .help("P2 开放：块会带上 Agent 抓取的来源")
+            Divider()
+            Button("外观…") {
+                model.selection = [block.id]
+                showAppearance = true
+            }
             Divider()
             Button("前移一层") {
                 model.selection = [block.id]

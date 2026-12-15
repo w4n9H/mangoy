@@ -1,6 +1,18 @@
 import AppKit
 import SwiftUI
 
+#if DEBUG
+/// 走查指令只跑一次：进程内记账，`.task` 重跑也不会把同一条指令送进两轮
+enum Walkthrough {
+    private static var ran: Set<String> = []
+    static func claim(_ raw: String) -> Bool {
+        if ran.contains(raw) { return true }
+        ran.insert(raw)
+        return false
+    }
+}
+#endif
+
 struct RootView: View {
     @EnvironmentObject private var model: WorkspaceModel
     /// Agent 会话挂在根上：输入条（画布底部）与右栏步骤条看的是同一份状态
@@ -17,7 +29,7 @@ struct RootView: View {
             if model.inspectorVisible {
                 Divider()
                 InspectorPane()
-                    .frame(width: 248)
+                    .frame(width: 300)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
@@ -32,22 +44,33 @@ struct RootView: View {
         .onAppear {
             // 设置里选的外观（`ui.appearance`）在启动时套一次；改的时候由设置页自己 apply。
             AppAppearance.applyCurrent()
+            session.loadHistory(for: model.selectedCanvas)
             #if DEBUG
             // 从终端直接跑二进制时不会自动到前台（LaunchServices 不知道这个实例），走查截图全靠它
             NSApp.activate(ignoringOtherApps: true)
             #endif
+        }
+        .onChange(of: model.selectedCanvas) { _, canvas in
+            session.loadHistory(for: canvas)
         }
         .task {
             // P2.4 走查口子：`MANGOY_FAKE_DRAFT=1` 时用手写 draft 铺一张画布（不联网）
             if FakeDraft.isEnabled {
                 try? await Task.sleep(for: .milliseconds(300))
                 FakeDraft.installIfNeeded(model)
-                return
+                // 同一进程里接着跑一句编辑指令（P2a 走查：假素材铺场 → 编辑 loop）
+                if ProcessInfo.processInfo.environment["MANGOY_AGENT_INPUT"]?.isEmpty != false { return }
+                try? await Task.sleep(for: .milliseconds(1800))   // 等两趟量高收尾
             }
             // P2.5 走查口子：`MANGOY_AGENT_INPUT="…"` 时等同于把它粘进输入条并回车。
             // 本机合成长按键盘事件进不了字段（P2.1 实测），手工验收只能走这条。
             if let raw = ProcessInfo.processInfo.environment["MANGOY_AGENT_INPUT"], !raw.isEmpty {
                 try? await Task.sleep(for: .milliseconds(400))
+                // `.task` 可能被重跑（视图身份变化），走查指令只应执行一次 —— 否则会真跑两轮
+                let seen = Walkthrough.claim(raw)
+                AgentSession.debugLog("walkthrough seen=\(seen)")
+                guard !seen else { return }
+                AgentSession.debugLog("walkthrough -> run")
                 session.run(raw, model: model)
                 // 走查口子：`MANGOY_AGENT_CANCEL_AFTER_MS=1500` 模拟"生成中点停止"
                 if let ms = ProcessInfo.processInfo.environment["MANGOY_AGENT_CANCEL_AFTER_MS"].flatMap(Int.init) {

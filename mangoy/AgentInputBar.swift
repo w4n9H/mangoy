@@ -12,31 +12,48 @@ struct AgentInputBar: View {
     @Environment(\.openSettings) private var openSettings
 
     @State private var text = ""
-    @State private var composing = false
     @State private var showFilePicker = false
     @FocusState private var focused: Bool
 
-    private var classified: AgentInput {
-        InputClassifier.classify(text)
+    private var parsedInput: ParsedInput {
+        let hasBlocks = !model.blocks.isEmpty
+        return InputParser.parse(text, context: ParseContext(
+            canvas: hasBlocks ? model.selectedCanvas?.raw : nil,
+            selectedBlock: hasBlocks && model.selection.count == 1 ? model.selection.first?.raw : nil))
+    }
+
+    /// 识别结果（P2a §2 标签三段式）：新建走四分支，编辑走「改这张 / 改选中的块」+ 来源
+    private var classifiedLabel: String {
+        let parsed = parsedInput
+        if case .new = parsed.scope { return InputClassifier.classify(text).label }
+        let sources = parsed.sources.map(\.label).joined(separator: "+")
+        let base: String
+        if case .block = parsed.scope { base = "改选中的块" } else { base = "改这张" }
+        return sources.isEmpty ? base : "\(base) · \(sources)"
+    }
+
+    private var editingCanvas: Bool { !model.blocks.isEmpty }
+
+    private var placeholder: String {
+        guard session.hasKey else { return "先去设置里填 DeepSeek API Key" }
+        if editingCanvas {
+            return "说一句想怎么改这张画布，或给一个新的链接 / 文件"
+        }
+        return "粘一个 URL、拖进 Markdown，或直接说想要什么"
     }
 
     var body: some View {
         Group {
             if session.isRunning {
                 runningBar
-            } else if model.blocks.isEmpty || composing {
-                inputBar
             } else {
-                newCapsule
+                inputBar
             }
         }
         .padding(.bottom, 16)
         .animation(.easeInOut(duration: 0.15), value: session.isRunning)
-        .animation(.easeInOut(duration: 0.15), value: composing)
         .animation(.easeInOut(duration: 0.15), value: session.hasKey)
         .onChange(of: model.selectedCanvas) { _, _ in
-            // 换画布就收起：不然输入条会跟着跑到别的画布上，看起来像"在原地图改"
-            composing = false
             text = ""
         }
         .fileImporter(isPresented: $showFilePicker,
@@ -59,20 +76,17 @@ struct AgentInputBar: View {
             .buttonStyle(.borderless)
             .help("选一个 .md / .txt 文档")
 
-            TextField(session.hasKey ? "粘一个 URL、拖进 Markdown，或直接说想要什么"
-                                     : "先去设置里填 DeepSeek API Key",
-                      text: $text, axis: .vertical)
+            TextField(placeholder, text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .lineLimit(1...3)
                 .focused($focused)
                 .disabled(!session.hasKey)
                 .onSubmit(send)
-                .onExitCommand { composing = false }
 
             if !text.isEmpty {
                 // 识别结果常显：判错了用户要能立刻看懂"它把什么当成什么"
-                Text(classified.label)
+                Text(classifiedLabel)
                     .font(.system(size: 10))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -112,14 +126,15 @@ struct AgentInputBar: View {
         .padding(.horizontal, 24)
         .onAppear { focused = session.hasKey }
         .onTapGesture {
-            if session.hasKey { composing = true; focused = true } else { openSettings() }
+            if session.hasKey { focused = true } else { openSettings() }
         }
     }
 
     private var runningBar: some View {
         HStack(spacing: 10) {
             ProgressView().controlSize(.small)
-            Text(session.inputLabel.isEmpty ? "生成中" : "生成中 · \(session.inputLabel)")
+            Text((session.isEditing ? "改画布中" : "生成中")
+                 + (session.inputLabel.isEmpty ? "" : " · \(session.inputLabel)"))
                 .font(.system(size: 12))
             Text(currentStepText)
                 .font(.system(size: 11))
@@ -137,32 +152,6 @@ struct AgentInputBar: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary, lineWidth: 0.5))
         .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
-    }
-
-    /// 非空画布上只剩这个胶囊：语义上"输入永远是新建一张"（§5.1），
-    /// 不给"在原地追加"的错觉（P2 只写新画布）
-    private var newCapsule: some View {
-        HStack {
-            Spacer()
-            Button {
-                model.newCanvas()
-                composing = true
-                focused = true
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles").font(.system(size: 11))
-                    Text("新建").font(.system(size: 12))
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 0.5))
-            }
-            .buttonStyle(.plain)
-            .help("新建一张画布，然后用一条输入生成内容")
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 44) // 让开右下角的缩放条
     }
 
     // MARK: - chips
@@ -227,15 +216,13 @@ struct AgentInputBar: View {
     }
 
     private var currentStepText: String {
-        guard let step = session.steps.first(where: { $0.state == .running }) else { return "" }
-        return "\(step.title)…"
+        session.currentActivity
     }
 
     private func send() {
         guard canSend else { return }
         let raw = text
         text = ""
-        composing = false
         session.run(raw, model: model)
     }
 }
