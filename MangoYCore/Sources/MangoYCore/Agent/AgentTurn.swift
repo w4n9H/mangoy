@@ -36,6 +36,14 @@ public struct AgentTurn: Identifiable, Hashable, Sendable {
         steps.contains { $0.status == .running } || outputs.contains { $0.status == .running }
     }
 
+    /// 「N 个动作」（P3 §5）：数画布写工具（`canvas.*` 去掉只读的 get；新建画布的落块行叫 `canvas`）
+    public var actionCount: Int {
+        steps.filter { entry in
+            guard entry.kind == .tool else { return false }
+            return entry.title == "canvas" || (entry.title.hasPrefix("canvas.") && entry.title != "canvas.get")
+        }.count
+    }
+
     /// 日志里的一轮（带结局 / ChangeSet）→ 右栏的轮。
     /// id 用 `run.id`（= TurnID），列表身份跨轮稳定。
     public static func from(run: TraceRun) -> AgentTurn {

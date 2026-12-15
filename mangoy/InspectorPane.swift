@@ -78,6 +78,8 @@ struct InspectorPane: View {
 
 /// 用户那条在气泡里；Agent 那段：名字 + 折叠步骤 + 正文（Markdown 渲染）。
 private struct TurnView: View {
+    @EnvironmentObject private var model: WorkspaceModel
+    @EnvironmentObject private var session: AgentSession
     let turn: AgentTurn
 
     var body: some View {
@@ -123,8 +125,36 @@ private struct TurnView: View {
                             .padding(.vertical, 2)
                             .background(Capsule().fill(badgeColor.opacity(0.12)))
                     }
+                    undoFooter
                 }
             }
+        }
+    }
+
+    /// P3 §5：本轮动了几次画布 / 能不能整组撤 / 是不是已经撤了 —— 全都读 store 的事实，不猜。
+    @ViewBuilder
+    private var undoFooter: some View {
+        if let cs = turn.changeSetID, let canvas = model.selectedCanvas {
+            HStack(spacing: 5) {
+                if model.store.isUndone(cs, canvasID: canvas) {
+                    Text("已撤销")
+                    if model.store.topRedoChangeSet(canvas) == cs {
+                        Text("· ⌘⇧Z 可恢复")
+                    }
+                } else if model.store.isUndoable(cs, canvasID: canvas) {
+                    Text("\(turn.actionCount) 个动作")
+                    Button("撤销本轮") {
+                        _ = model.undo(changeSet: cs, canvas: canvas)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.accentColor)
+                    .disabled(session.isRunning)
+                } else {
+                    Text("\(turn.actionCount) 个动作")
+                }
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(.tertiary)
         }
     }
 

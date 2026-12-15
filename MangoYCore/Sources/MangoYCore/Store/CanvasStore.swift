@@ -171,6 +171,21 @@ public final class CanvasStore {
     public func canUndo(_ canvasID: CanvasID) -> Bool { !(undoStacks[canvasID] ?? []).isEmpty }
     public func canRedo(_ canvasID: CanvasID) -> Bool { !(redoStacks[canvasID] ?? []).isEmpty }
 
+    // MARK: - 撤销可见化（P3 §5：右栏「撤销本轮 / 已撤销」只读这里）
+
+    /// 撤销栈顶的 ChangeSet（= 下一次 ⌘Z 会撤的那条）
+    public func topUndoChangeSet(_ canvasID: CanvasID) -> UUID? { undoStacks[canvasID]?.last }
+    /// 重做栈顶的 ChangeSet（= 下一次 ⌘⇧Z 会恢复的那条）
+    public func topRedoChangeSet(_ canvasID: CanvasID) -> UUID? { redoStacks[canvasID]?.last }
+    /// 这条 ChangeSet 现在是否处于"已撤销"状态（重启后也从事件流折回来）
+    public func isUndone(_ changeSet: UUID, canvasID: CanvasID) -> Bool {
+        undoneChanges[canvasID]?.contains(changeSet) ?? false
+    }
+    /// 这条 ChangeSet 能不能整组撤销：**只有它在撤销栈顶**才行（线性历史，不跳撤）
+    public func isUndoable(_ changeSet: UUID, canvasID: CanvasID) -> Bool {
+        undoStacks[canvasID]?.last == changeSet
+    }
+
     // MARK: - 写
 
     @discardableResult
