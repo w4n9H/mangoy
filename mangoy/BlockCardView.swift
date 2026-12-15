@@ -55,6 +55,7 @@ struct BlockCardView: View {
                 }
             }
             .overlay(alignment: .trailing) { connectHandle }
+            .overlay(alignment: .bottomTrailing) { hoverResizeHandle }
             .offset(x: dragOffset.width, y: dragOffset.height)
             .gesture(moveGesture)
             .onTapGesture(count: 2) {
@@ -155,9 +156,26 @@ struct BlockCardView: View {
             Circle()
                 .fill(model.linkDrag?.from == block.id ? MangoTheme.accent : MangoTheme.textMuted.opacity(0.55))
                 .frame(width: 9, height: 9)
-                .offset(x: 6)
+                // 28×28 命中区（P6 §3.5 B）：视觉圆点仍是 9pt，贴着右边缘，便于抓取
+                .frame(width: 28, height: 28, alignment: .trailing)
+                .contentShape(Rectangle())
+                .offset(x: 5)
                 .gesture(linkGesture)
                 .help("拖到另一个块上建立关系")
+        }
+    }
+
+    /// 悬停 / 未选中时右下角的缩放手柄（28×28 命中区，视觉 7pt 方块）。
+    @ViewBuilder
+    private var hoverResizeHandle: some View {
+        if hovering && !isSelected && !isEditing && !isGroup {
+            Rectangle()
+                .fill(MangoTheme.accent)
+                .frame(width: 7, height: 7)
+                .frame(width: 28, height: 28, alignment: .bottomTrailing)
+                .contentShape(Rectangle())
+                .gesture(resizeGesture(.bottomRight))
+                .help("拖动改大小")
         }
     }
 
@@ -193,7 +211,7 @@ struct BlockCardView: View {
             .foregroundStyle(palette.foreground)
             .background(measure)
             .fixedSize(horizontal: false, vertical: true)
-            .background(BlockBackground(style: block.style, selected: isSelected))
+            .background(BlockBackground(style: block.style, selected: isSelected, hovering: hovering))
         }
     }
 

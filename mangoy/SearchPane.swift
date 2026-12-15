@@ -10,15 +10,21 @@ struct SearchPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            tabSwitcher
-            if model.searchTab == .search {
-                searchBar
-            } else {
-                askBar
+            // P6 §3.5 C：居中阅读列（maxWidth 720），窄窗时贴边留 20 padding
+            VStack(alignment: .leading, spacing: 0) {
+                tabSwitcher
+                if model.searchTab == .search {
+                    searchBar
+                } else {
+                    askBar
+                }
+                scopeBar
+                MangoDivider()
+                content
             }
-            scopeBar
-            MangoDivider()
-            content
+            .padding(.horizontal, 20)
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(MangoTheme.bgBase)
         .onAppear { queryFocused = true }
@@ -76,7 +82,6 @@ struct SearchPane: View {
         .background(Capsule().fill(MangoTheme.inputWell))
         .overlay(Capsule().strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
         .padding(.top, 12)
-        .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -113,7 +118,6 @@ struct SearchPane: View {
         .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
             .strokeBorder(queryFocused ? MangoTheme.accent.opacity(0.30) : MangoTheme.border,
                           lineWidth: queryFocused ? 2 : MangoTheme.Metric.hairline))
-        .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 8)
     }
@@ -174,7 +178,6 @@ struct SearchPane: View {
         .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
             .strokeBorder(queryFocused ? MangoTheme.accent.opacity(0.30) : MangoTheme.border,
                           lineWidth: queryFocused ? 2 : MangoTheme.Metric.hairline))
-        .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 8)
     }
@@ -201,7 +204,6 @@ struct SearchPane: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16)
         .padding(.bottom, 8)
     }
 
@@ -265,16 +267,14 @@ struct SearchPane: View {
                     .font(MangoType.micro)
                     .foregroundStyle(MangoTheme.textTertiary)
             }
-            .padding(.horizontal, 16)
             .padding(.vertical, 8)
 
             ScrollView {
-                LazyVStack(spacing: 2) {
+                LazyVStack(spacing: 4) {
                     ForEach(Array(model.searchHits.enumerated()), id: \.element) { index, hit in
                         resultRow(hit, index: index)
                     }
                 }
-                .padding(.horizontal, 10)
                 .padding(.bottom, 16)
             }
         }
@@ -326,7 +326,12 @@ struct SearchPane: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: MangoTheme.Radius.md)
-                    .fill(selected ? MangoTheme.selected : Color.clear)
+                    .fill(selected ? MangoTheme.selected : MangoTheme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: MangoTheme.Radius.md)
+                    .strokeBorder(selected ? MangoTheme.accent.opacity(0.35) : MangoTheme.border,
+                                  lineWidth: MangoTheme.Metric.hairline)
             )
             .overlay(alignment: .leading) {
                 if selected {
@@ -375,6 +380,7 @@ struct SearchPane: View {
                 result.addAttributes([
                     .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
                     .foregroundColor: NSColor(MangoTheme.accentAction),
+                    .backgroundColor: NSColor(MangoTheme.accentSoft),
                 ], range: mapped)
             }
         }
@@ -422,7 +428,6 @@ struct SearchPane: View {
                     .foregroundStyle(MangoTheme.textSecondary)
             }
         }
-        .padding(.horizontal, 20)
         .padding(.top, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -448,7 +453,6 @@ struct SearchPane: View {
                 .font(MangoType.meta)
                 .foregroundStyle(MangoTheme.textTertiary)
         }
-        .padding(.horizontal, 20)
         .padding(.top, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

@@ -260,7 +260,7 @@ struct RootView: View {
 
     private var inspectorToggle: some View {
         Button {
-            withAnimation(MangoTheme.Motion.fast) { model.inspectorVisible.toggle() }
+            MangoTheme.Motion.run(MangoTheme.Motion.fast) { model.inspectorVisible.toggle() }
         } label: {
             Image(systemName: model.inspectorVisible ? "sidebar.right" : "sidebar.leading")
                 .font(MangoType.ui)

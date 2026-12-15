@@ -9,6 +9,8 @@ struct CanvasPane: View {
     @State private var zoomBase: CGFloat?
     @State private var tagEditorOpen = false
     @State private var tagDraft = ""
+    @State private var renamingTitle = false
+    @State private var titleDraft = ""
     @State private var linkIsBidirectional = false
     /// 框选矩形（board 坐标，即已乘过 zoom）
     @State private var marquee: CGRect?
@@ -380,6 +382,11 @@ struct CanvasPane: View {
                 Text(canvas.title)
                     .font(MangoType.section)
                     .foregroundStyle(MangoTheme.textPrimary)
+                    .onTapGesture(count: 2) {
+                        titleDraft = canvas.title
+                        renamingTitle = true
+                    }
+                    .help("双击改标题")
                 Text("\(Int(canvas.size.width))×\(Int(canvas.size.height))")
                     .font(MangoType.meta)
                     .foregroundStyle(MangoTheme.textSecondary)
@@ -436,6 +443,17 @@ struct CanvasPane: View {
         .shadow(color: MangoTheme.shadowFloat,
                 radius: MangoTheme.shadowFloatRadius,
                 y: MangoTheme.shadowFloatY)
+        .alert("重命名画布", isPresented: $renamingTitle) {
+            TextField("画布名称", text: $titleDraft)
+            Button("取消", role: .cancel) {}
+            Button("保存") {
+                let trimmed = titleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                model.rename(canvas.id, to: trimmed)
+            }
+        } message: {
+            Text("标题只影响画布名，不改块内容与关系。")
+        }
     }
 
     private var tagEditor: some View {        VStack(alignment: .leading, spacing: 8) {

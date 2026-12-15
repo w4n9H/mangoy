@@ -94,7 +94,7 @@ struct MangoYApp: App {
                     .keyboardShortcut("1", modifiers: .command)
                 Divider()
                 Button(model.inspectorVisible ? "收起右栏" : "展开右栏") {
-                    withAnimation(.easeInOut(duration: 0.18)) { model.inspectorVisible.toggle() }
+                    MangoTheme.Motion.run(.easeInOut(duration: 0.18)) { model.inspectorVisible.toggle() }
                 }
                 .keyboardShortcut("i", modifiers: [.command, .option])
                 Divider()

@@ -96,6 +96,8 @@ enum BlockAppearance {
 struct BlockBackground: View {
     let style: BlockStyle
     var selected = false
+    /// 悬停时描边提亮到 `accent` 40%（P6 §3.5 B），不改变块尺寸
+    var hovering = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -132,7 +134,8 @@ struct BlockBackground: View {
         .overlay(
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .strokeBorder(
-                    selected ? MangoTheme.accent : palette.border,
+                    selected ? MangoTheme.accent
+                        : (hovering ? MangoTheme.accent.opacity(0.40) : palette.border),
                     lineWidth: selected ? 2 : MangoTheme.Metric.hairline
                 )
         )

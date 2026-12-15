@@ -516,3 +516,27 @@ struct MetricEvent: Codable, Sendable {
 **验证（本段）**：门禁 step1 348 cases 绿、step2 warnings=0；主窗浅 / 深、图谱浅色、搜索浅色、设置窗深色截图走查；全仓 grep 守卫通过（仅块内 zoom 字号例外）。屏幕坐标为 1920×1080 主屏实测。
 
 **未做 / 遗留（P6.1c–e）**：块 hover `accent` 40% 描边 + 右边缘手柄 / 缩放手柄 28×28 命中区；搜索 / 提问居中阅读列与范围条细化；图谱筛选条收敛与图例；设置页外观三档切换后的即时截图复核；`Reduce Motion` 全量降级；对比度数值复核与 §7.1 守卫脚本固化；截图存档。
+
+### P6.1c/d 版式精修（commit `1b6870c` 之后，2026-12-15）
+
+**P6.1c 画布面**
+- `BlockAppearance.swift`：`BlockBackground` 新增 `hovering` 参数；悬停未选中描边 `accent` 40%、`lineWidth` 1px，选中保持 2px `accent` + 4pt `accent` 28% 晕。
+- `BlockCardView.swift`：传入 `hovering`；连线手柄命中区扩到 28×28（`offset(x: 5)`）；新增右下缩放手柄（悬停且未选中 / 非分组 / 非编辑时显示 7pt `accent` 方块，28×28 命中区，复用 `resizeGesture(.bottomRight)`）。
+- `CanvasPane.swift`：标题胶囊双击进入重命名（`alert` 单行输入 → `model.rename(canvas.id, to:)`，空名不保存）。
+- `AgentInputBar` 宽度已由外层 `padding(.horizontal, 24)` + `.frame(maxWidth: 720)` 实现 `min(720, 可用宽-48)`，无需改动。
+
+**P6.1d 搜索 / 提问 / 图谱**
+- `SearchPane.swift`：内容收敛到居中阅读列 `maxWidth: 720`（窄窗左右各 20 padding）；结果列表间距 4、每行为 `surface` 卡（1px 边，选中 `selected` + `accent` 35% 边 + 左 3pt `accent` 条）；命中词加 `accentSoft` 底。
+- `AskResultView.swift`：`[n]` 引用与命中词改 `accentSoft` 底胶囊；复制回答点击后按钮文案变「已复制」并以 `success` 色显示 1.5s（不再用 `model.flash`）；拒答正文包进 `surfaceRaised` 圆角 12 卡片 + 1px 边，标题 `info.circle` 中性图标（不用红）。
+- `GraphPane.swift`：节点新增 hover（背景 `surfaceRaised`、描边 `accent` 40%）；选中节点 `accent` 2px 边 + 晕影半径 6；归档 / 筛选弱化到 0.40；边宽实线选中 1.8 / active 1.6 / 默认 1.2，虚线选中 1.8。
+- 与设计稿差异：复制按钮常显（未做「hover 才显现」，避免隐藏操作）；图谱顶部已收成「筛选输入 + 范围 chips + 右侧计数 / 排序」一行 + 右上摘要卡，但未再加图例，摘要卡仍是「打开画布 / 关联」动作 + 标签信息；提问输入本就用 `TextField(axis: .vertical)` 多行、单行时呈现 40 高，未强行固定两行高度。
+
+**动效降级（提前纳入）**
+- `Theme/MangoTheme.swift`：`Motion.reduceMotion`（`NSWorkspace.shared.accessibilityDisplayShouldReduceMotion`）与 `Motion.run(_:_:)`；`InspectorPane.swift`、`RootView.swift`、`mangoyApp.swift` 三处右栏开关改为 `MangoTheme.Motion.run(...)`，Reduce Motion 下直接切换。当前全仓仅此一处过渡动画。
+
+**走查与门禁**
+- 截图（`MANGOY_HOME=/tmp/mangoy-p61c MANGOY_DEMO=1`，窗口 1285×809 @2x，裁剪后核对）：主工作台浅色、搜索面浅 / 深（`MANGOY_SEARCH_QUERY=信息`，720 居中列 + 选中结果卡 + 命中高亮）、图谱选中态（`MANGOY_MODE=graph MANGOY_GRAPH_SELECT=1`）、提问 answered / refused（本地假 DeepSeek 服务 + `MANGOY_FAKE_KEY` + `MANGOY_API_BASE` + `MANGOY_ASK`）。深色走查用 `defaults write moofs.mangoy ui.appearance dark`，结束后已 `defaults delete`。
+- hover 手柄（连线 / 缩放）与双击标题为代码核对 + 编译通过，未在静态截图中触发鼠标悬停。
+- 门禁：step1 PASS 348 cases、step2 PASS warnings=0（`GATE GREEN`）。
+
+**未做 / 遗留（P6.1e）**：对比度数值复核与 §7.1 守卫脚本固化；全界面浅 / 深截图存档；设置页外观三档即时切换复核；`MANGOY_THEME_SHOWCASE`（可选）；hover / 拖拽手测记录。

@@ -12,6 +12,7 @@ struct GraphPane: View {
     @State private var linkSource: CanvasID?
     @State private var panBase: CGSize?
     @State private var zoomBase: CGFloat?
+    @State private var hoveredNode: CanvasID?
 
     private static let nodeSize = CGSize(width: 128, height: 44)
 
@@ -337,6 +338,7 @@ struct GraphPane: View {
 
     private func nodeView(_ node: GraphNode, selected: Bool, dimmed: Bool) -> some View {
         let links = model.graphLinkCount(for: node.canvas)
+        let hovered = hoveredNode == node.canvas
         return VStack(spacing: 2) {
             Text(node.title)
                 .font(MangoType.ui)
@@ -353,19 +355,24 @@ struct GraphPane: View {
         .frame(width: Self.nodeSize.width, height: Self.nodeSize.height)
         .background(
             RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
-                .fill(MangoTheme.surface)
+                .fill(hovered && !selected ? MangoTheme.surfaceRaised : MangoTheme.surface)
         )
         .overlay(
             RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
                 .strokeBorder(
-                    selected ? MangoTheme.accent : MangoTheme.border,
+                    selected ? MangoTheme.accent
+                        : (hovered ? MangoTheme.accent.opacity(0.40) : MangoTheme.border),
                     lineWidth: selected ? 2 : MangoTheme.Metric.hairline
                 )
         )
-        .shadow(color: MangoTheme.shadowFloat, radius: selected ? 8 : 4, y: 2)
+        .shadow(color: selected ? MangoTheme.accent.opacity(0.28) : MangoTheme.shadowFloat,
+                radius: selected ? 6 : 4, y: 2)
         .scaleEffect(model.graphZoom)
-        .opacity(dimmed ? 0.25 : 1)
-        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .opacity(dimmed ? 0.40 : 1)
+        .contentShape(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg))
+        .onHover { hovering in
+            hoveredNode = hovering ? node.canvas : nil
+        }
         .help("\(node.title) · 单击选中，双击打开，拖动可钉住位置")
     }
 
@@ -401,7 +408,7 @@ struct GraphPane: View {
                 context.stroke(
                     path,
                     with: .color(color),
-                    style: StrokeStyle(lineWidth: isSelected ? 2 : 1.2, dash: [5, 4])
+                    style: StrokeStyle(lineWidth: isSelected ? 1.8 : 1.2, dash: [5, 4])
                 )
             }
 
@@ -415,7 +422,7 @@ struct GraphPane: View {
                 let active = isSelected || touchesSelected
                 let color: Color = isSelected ? MangoTheme.accent
                     : MangoTheme.textMuted.opacity(dim ? 0.25 : (active ? 0.85 : 0.55))
-                let width: CGFloat = isSelected ? 2.4 : (active ? 1.8 : 1.2)
+                let width: CGFloat = isSelected ? 1.8 : (active ? 1.6 : 1.2)
                 let (start, end) = clippedEndpoints(a, b, half: half)
 
                 var path = Path()

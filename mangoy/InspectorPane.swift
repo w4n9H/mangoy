@@ -36,7 +36,7 @@ struct InspectorPane: View {
                 .foregroundStyle(MangoTheme.textPrimary)
             Spacer()
             Button {
-                withAnimation(MangoTheme.Motion.fast) { model.inspectorVisible.toggle() }
+                MangoTheme.Motion.run(MangoTheme.Motion.fast) { model.inspectorVisible.toggle() }
             } label: {
                 Image(systemName: "sidebar.right")
                     .font(MangoType.ui)

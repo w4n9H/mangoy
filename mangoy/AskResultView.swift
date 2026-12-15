@@ -6,6 +6,7 @@ import MangoYCore
 /// 只读内存里的 `RAGAnswer`：回答 [n] 可点回来源块、冲突并列、引用带真实字段、拒答给固定文案与相近内容。
 struct AskResultView: View {
     @EnvironmentObject private var model: WorkspaceModel
+    @State private var copied = false
 
     var body: some View {
         Group {
@@ -62,7 +63,6 @@ struct AskResultView: View {
                 .font(MangoType.meta)
                 .fixedSize()
         }
-        .padding(.horizontal, 20)
         .padding(.top, 18)
     }
 
@@ -94,7 +94,6 @@ struct AskResultView: View {
         .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.md).fill(MangoTheme.warningSoft))
         .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.md)
             .strokeBorder(MangoTheme.warning.opacity(0.28), lineWidth: MangoTheme.Metric.hairline))
-        .padding(.horizontal, 20)
         .padding(.top, 16)
     }
 
@@ -110,7 +109,6 @@ struct AskResultView: View {
                     refusedBody(answer)
                 }
             }
-            .padding(.horizontal, 20)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -178,6 +176,7 @@ struct AskResultView: View {
             let number = Int(ns.substring(with: match.range(at: 1))) ?? 0
             var piece = AttributedString(token)
             piece.foregroundColor = MangoTheme.accentAction
+            piece.backgroundColor = MangoTheme.accentSoft
             piece.font = .system(size: 14, weight: .semibold)
             if answer.citations.contains(where: { $0.index == number }) {
                 piece.link = URL(string: "mangoy-citation://cite/\(number)")
@@ -343,8 +342,9 @@ struct AskResultView: View {
                 .monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button("复制回答") { copyAnswer(answer) }
+            Button(copied ? "已复制" : "复制回答") { copyAnswer(answer) }
                 .font(MangoType.meta)
+                .foregroundStyle(copied ? MangoTheme.success : MangoTheme.accentAction)
                 .fixedSize()
         }
         .padding(.top, 2)
@@ -364,24 +364,40 @@ struct AskResultView: View {
         }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
-        model.flash("已复制回答")
+        copied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            copied = false
+        }
     }
 
     // MARK: - refused
 
     @ViewBuilder
     private func refusedBody(_ answer: RAGAnswer) -> some View {
-        Text("没有足够依据")
-            .font(MangoType.title)
-            .foregroundStyle(MangoTheme.textPrimary)
-        Text(answer.answer)
-            .font(MangoType.reading)
-            .foregroundStyle(MangoTheme.textSecondary)
-            .lineSpacing(MangoType.readingLineSpacing)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "info.circle")
+                    .font(MangoType.ui)
+                    .foregroundStyle(MangoTheme.textTertiary)
+                Text("没有足够依据")
+                    .font(MangoType.title)
+                    .foregroundStyle(MangoTheme.textPrimary)
+            }
+            Text(answer.answer)
+                .font(MangoType.reading)
+                .foregroundStyle(MangoTheme.textSecondary)
+                .lineSpacing(MangoType.readingLineSpacing)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
 
-        refusalActions(answer)
+            refusalActions(answer)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
+            .fill(MangoTheme.surfaceRaised))
+        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
+            .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
 
         if !answer.nearby.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
@@ -525,6 +541,7 @@ struct AskResultView: View {
             var piece = AttributedString(ns.substring(with: range))
             piece.font = .system(size: 13, weight: .semibold)
             piece.foregroundColor = MangoTheme.accentAction
+            piece.backgroundColor = MangoTheme.accentSoft
             out += piece
             cursor = range.location + range.length
         }

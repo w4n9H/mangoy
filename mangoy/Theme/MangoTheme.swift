@@ -153,6 +153,19 @@ enum MangoTheme {
     enum Motion {
         static let fast: Animation = .easeInOut(duration: 0.15)
         static let med: Animation = .easeInOut(duration: 0.25)
+
+        /// P6 §5：系统开了「减弱动态效果」时全部即时，不做过渡动画。
+        @MainActor
+        static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+        @MainActor
+        static func run(_ animation: Animation, _ body: () -> Void) {
+            if reduceMotion {
+                body()
+            } else {
+                withAnimation(animation, body)
+            }
+        }
     }
 
     // MARK: - Shadow
