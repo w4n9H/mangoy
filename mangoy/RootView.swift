@@ -23,10 +23,26 @@ struct RootView: View {
             LibraryPane()
                 .frame(width: 240)
             Divider()
-            CanvasPane()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .topTrailing) { inspectorToggle }
-            if model.inspectorVisible {
+            ZStack {
+                switch model.mode {
+                case .canvas:
+                    CanvasPane()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .topTrailing) { inspectorToggle }
+                case .search:
+                    SearchPane()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                case .graph:
+                    GraphPlaceholderPane()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            // P4 §3：一级切换（画布 / 图谱 / 搜索）悬浮在中栏顶部，不改三栏骨架
+            .overlay(alignment: .top) {
+                modeSwitch.padding(.top, 10)
+            }
+            // 图谱 / 搜索是只读面：右栏 Agent 让宽度，切回画布恢复原来的显隐
+            if model.mode == .canvas, model.inspectorVisible {
                 Divider()
                 InspectorPane()
                     .frame(width: 300)
@@ -53,6 +69,10 @@ struct RootView: View {
         .onChange(of: model.selectedCanvas) { _, canvas in
             session.loadHistory(for: canvas)
         }
+        // P4 §6：画布改了（含撤销/重做）→ 搜索面结果跟着刷新（游标不跳回顶部）
+        .onChange(of: model.revision) { _, _ in
+            model.searchDidChangeRevision()
+        }
         .task {
             // P2.4 走查口子：`MANGOY_FAKE_DRAFT=1` 时用手写 draft 铺一张画布（不联网）
             if FakeDraft.isEnabled {
@@ -76,6 +96,23 @@ struct RootView: View {
                 if let ms = ProcessInfo.processInfo.environment["MANGOY_AGENT_CANCEL_AFTER_MS"].flatMap(Int.init) {
                     try? await Task.sleep(for: .milliseconds(ms))
                     session.cancel()
+                }
+            }
+            // P4.2 走查口子：`MANGOY_SEARCH_QUERY="…"` 启动即进搜索面并填词；
+            // `MANGOY_SEARCH_OPEN_FIRST=1` 再过 1 秒打开第一条（验"命中跳回块"）
+            if let query = ProcessInfo.processInfo.environment["MANGOY_SEARCH_QUERY"], !query.isEmpty {
+                let seen = Walkthrough.claim("search:" + query)
+                guard !seen else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                model.setMode(.search)
+                model.searchQuery = query
+                if ProcessInfo.processInfo.environment["MANGOY_SEARCH_ARCHIVED"] == "1" {
+                    model.setSearchIncludeArchived(true)
+                }
+                model.refreshSearch()
+                if ProcessInfo.processInfo.environment["MANGOY_SEARCH_OPEN_FIRST"] == "1" {
+                    try? await Task.sleep(for: .seconds(1))
+                    model.openSearchHit()
                 }
             }
         }
@@ -122,6 +159,32 @@ struct RootView: View {
         }
     }
 
+    private var modeSwitch: some View {
+        HStack(spacing: 2) {
+            ForEach(WorkspaceMode.allCases) { item in
+                let active = model.mode == item
+                Button {
+                    model.setMode(item)
+                } label: {
+                    Text(item.label)
+                        .font(.system(size: 11, weight: active ? .semibold : .regular))
+                        .foregroundStyle(active ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule().fill(active ? Color.accentColor.opacity(0.18) : Color.clear)
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("\(item.label)（\(item.shortcutHint)）")
+            }
+        }
+        .padding(3)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 0.5))
+    }
+
     private var inspectorToggle: some View {
         Button {
             withAnimation(.easeInOut(duration: 0.18)) { model.inspectorVisible.toggle() }
@@ -134,5 +197,25 @@ struct RootView: View {
         .buttonStyle(.plain)
         .help(model.inspectorVisible ? "收起右栏（⌥⌘I）" : "展开右栏（⌥⌘I）")
         .padding(10)
+    }
+}
+
+/// P4.4 之前图谱面只占位：先让一级切换和搜索面成立，别把入口藏起来。
+private struct GraphPlaceholderPane: View {
+    @EnvironmentObject private var model: WorkspaceModel
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "circle.dashed")
+                .font(.system(size: 22))
+                .foregroundStyle(.tertiary)
+            Text("图谱在 P4.4 到来")
+                .font(.system(size: 13, weight: .medium))
+            Text("当前 \(model.store.canvases().count) 张画布 · 标签与画布关联下一步接上")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .textBackgroundColor))
     }
 }

@@ -76,6 +76,16 @@ struct MangoYApp: App {
                     .keyboardShortcut("v", modifiers: .command)
             }
             CommandMenu("画布") {
+                // P4 §3：一级切换（画布 / 图谱 / 搜索）
+                Button("画布") { model.setMode(.canvas) }
+                    .keyboardShortcut("1", modifiers: .control)
+                Button("图谱") { model.setMode(.graph) }
+                    .keyboardShortcut("2", modifiers: .control)
+                Button("搜索") { model.setMode(.search) }
+                    .keyboardShortcut("3", modifiers: .control)
+                Button("搜索所有画布…") { model.openGlobalSearch() }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+                Divider()
                 Button("适应内容") { model.fit() }
                     .keyboardShortcut("0", modifiers: .command)
                 Button("回到 100%") { model.zoomReset() }

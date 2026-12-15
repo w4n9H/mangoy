@@ -42,6 +42,21 @@ final class WorkspaceModel: ObservableObject {
     @Published var agentRunning = false
     /// P3 §6.3：写盘失败常驻警示（不再 3 秒闪完就消失）；下次写成功自动清掉
     @Published private(set) var persistenceWarning: String?
+    /// P4 §3：一级面（画布 / 图谱 / 搜索），不落盘
+    @Published var mode: WorkspaceMode = .canvas
+    /// P4 §6：搜索面状态
+    @Published var searchQuery = ""
+    @Published var searchIncludeArchived = false
+    @Published var searchTag: TagID?
+    @Published private(set) var searchHits: [BlockHit] = []
+    @Published private(set) var searchTotal = 0
+    @Published private(set) var searchStatus: SearchStatus = .ready
+    @Published private(set) var searchRebuilding = false
+    @Published var searchCursor = 0
+    /// 每次要聚焦搜索框就 +1（SearchPane 监听它）
+    @Published var searchFocusToken = 0
+    private var searchDebounce: Task<Void, Never>?
+    private var pendingJump: BlockID?
     init(store: CanvasStore = CanvasStore()) {
         self.store = store
         // PRD 03：默认进入最近编辑的画布，而不是空白首页。
@@ -64,6 +79,8 @@ final class WorkspaceModel: ObservableObject {
             self.errorMessage = error
         }
         self.persistenceWarning = store.lastPersistenceError
+        // P4 §4.1：启动即对齐索引（版本不符自动重建；坏了只记状态，进搜索面再提示）
+        self.searchStatus = store.prepareSearch()
     }
 
     // MARK: - 读
@@ -332,6 +349,131 @@ final class WorkspaceModel: ObservableObject {
         guard !blocks.isEmpty else { return }
         selection = Set(blocks.map(\.id))
         editingBlock = nil
+    }
+
+    // MARK: - P4 导航 / 全局搜索
+
+    func setMode(_ next: WorkspaceMode) {
+        guard mode != next else { return }
+        mode = next
+        if next == .search {
+            searchStatus = store.prepareSearch()
+            refreshSearch(resetCursor: true)
+            searchFocusToken += 1
+        }
+    }
+
+    func openGlobalSearch() {
+        if mode == .search {
+            searchFocusToken += 1
+        } else {
+            setMode(.search)
+        }
+    }
+
+    var currentSearchScope: SearchScope {
+        SearchScope(includeArchived: searchIncludeArchived, tag: searchTag)
+    }
+
+    func scheduleSearch() {
+        searchDebounce?.cancel()
+        searchDebounce = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            self?.refreshSearch(resetCursor: true)
+        }
+    }
+
+    func refreshSearch(resetCursor: Bool = true) {
+        let keyword = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else {
+            searchHits = []
+            searchTotal = 0
+            searchCursor = 0
+            return
+        }
+        let scope = currentSearchScope
+        searchHits = store.search(keyword, scope: scope, limit: 50)
+        searchTotal = store.searchCount(keyword, scope: scope)
+        if resetCursor { searchCursor = 0 }
+        searchCursor = searchHits.isEmpty ? 0 : min(searchCursor, searchHits.count - 1)
+    }
+
+    func setSearchIncludeArchived(_ value: Bool) {
+        searchIncludeArchived = value
+        refreshSearch(resetCursor: true)
+    }
+
+    func toggleSearchTag(_ id: TagID) {
+        searchTag = (searchTag == id) ? nil : id
+        refreshSearch(resetCursor: true)
+    }
+
+    func searchDidChangeRevision() {
+        if mode == .search { refreshSearch(resetCursor: false) }
+    }
+
+    func moveSearchCursor(_ delta: Int) {
+        guard !searchHits.isEmpty else { return }
+        let count = searchHits.count
+        searchCursor = ((searchCursor + delta) % count + count) % count
+    }
+
+    func openSearchHit(at index: Int? = nil) {
+        let target = index ?? searchCursor
+        guard searchHits.indices.contains(target) else { return }
+        let hit = searchHits[target]
+        jump(to: hit.block, on: hit.canvas)
+    }
+
+    func rebuildSearchIndex() {
+        guard !searchRebuilding else { return }
+        searchRebuilding = true
+        searchStatus = store.rebuildSearch()
+        searchRebuilding = false
+        refreshSearch(resetCursor: true)
+    }
+
+    /// 搜索面标签 chips：只列当前范围里有画布在用的标签
+    func searchTagOptions() -> [(tag: Tag, count: Int)] {
+        var counts: [TagID: Int] = [:]
+        for canvas in store.canvases(includingArchived: searchIncludeArchived) {
+            for tag in store.tags(of: canvas.id) { counts[tag.id, default: 0] += 1 }
+        }
+        return counts.compactMap { id, count in
+            store.state.tags[id].map { ($0, count) }
+        }.sorted { $0.0.name < $1.0.name }
+    }
+
+    var indexedBlockCount: Int { store.state.blocks.count }
+
+    /// 从搜索结果跳回块（P4 §3）：切回画布面 → 打开画布 → 选中 → 居中。
+    /// 不写画布（选中/平移是界面态），所以运行中也能跳。
+    func jump(to block: BlockID, on canvas: CanvasID) {
+        guard store.block(block) != nil else {
+            flash("这条内容已经不在画布上了，正在刷新结果")
+            refreshSearch(resetCursor: false)
+            return
+        }
+        pendingJump = block
+        mode = .canvas
+        if selectedCanvas != canvas { open(canvas) }
+        needsInitialFit = false
+        zoom = max(zoom, 1)
+        selection = [block]
+        editingBlock = nil
+        selectedRelation = nil
+        centerOn(block)
+    }
+
+    /// CanvasPane 出现/视口就绪后补做一次居中（切面回来视口尺寸刚更新时坐标才对）
+    func applyPendingJumpIfNeeded() {
+        guard let block = pendingJump else { return }
+        pendingJump = nil
+        guard store.block(block) != nil else { return }
+        zoom = max(zoom, 1)
+        selection = [block]
+        centerOn(block)
     }
 
     // MARK: - 画布内查找
@@ -723,4 +865,29 @@ struct LinkDrag {
 struct PendingLink {
     let from: BlockID
     let to: BlockID
+}
+
+/// P4 §3：一级面。不改三栏骨架，只换中栏内容。
+enum WorkspaceMode: String, CaseIterable, Identifiable {
+    case canvas
+    case graph
+    case search
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .canvas: return "画布"
+        case .graph: return "图谱"
+        case .search: return "搜索"
+        }
+    }
+
+    var shortcutHint: String {
+        switch self {
+        case .canvas: return "⌃1"
+        case .graph: return "⌃2"
+        case .search: return "⌃3"
+        }
+    }
 }

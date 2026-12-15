@@ -91,6 +91,8 @@ struct CanvasPane: View {
                 model.viewport = proxy.size
                 paneFrame = proxy.frame(in: .global)
                 fitIfNeeded()
+                // P4 §3：从搜索/图谱跳回来时选中并居中那个块（视口尺寸就绪后再算一次坐标）
+                model.applyPendingJumpIfNeeded()
                 installInputMonitors()
             }
             .onDisappear {

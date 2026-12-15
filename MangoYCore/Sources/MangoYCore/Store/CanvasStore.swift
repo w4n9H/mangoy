@@ -190,6 +190,37 @@ public final class CanvasStore {
         undoStacks[canvasID]?.last == changeSet
     }
 
+    // MARK: - 全文检索（P4 §4.1：UI 只走这里，索引算投影派生）
+
+    /// 启动/进入搜索面时调一次：版本不符自动重建；表缺失/损坏只返回 `.broken` 不挡启动。
+    @discardableResult
+    public func prepareSearch() -> SearchStatus {
+        guard let projection else { return .broken("未打开持久化存储，全文索引不可用") }
+        return (try? SearchIndex.prepare(projection: projection)) ?? .broken("全文索引不可用")
+    }
+
+    /// 用户点「重建索引」：丢表重灌并重新探测
+    @discardableResult
+    public func rebuildSearch() -> SearchStatus {
+        guard let projection else { return .broken("未打开持久化存储，全文索引不可用") }
+        do {
+            try SearchIndex.rebuild(projection: projection)
+            return try SearchIndex.prepare(projection: projection)
+        } catch {
+            return .broken("重建索引失败：\(error)")
+        }
+    }
+
+    public func search(_ query: String, scope: SearchScope = SearchScope(), limit: Int = 50) -> [BlockHit] {
+        guard let projection else { return [] }
+        return SearchIndex.search(query, scope: scope, limit: limit, in: projection)
+    }
+
+    public func searchCount(_ query: String, scope: SearchScope = SearchScope()) -> Int {
+        guard let projection else { return 0 }
+        return SearchIndex.count(query, scope: scope, in: projection)
+    }
+
     // MARK: - 写
 
     @discardableResult

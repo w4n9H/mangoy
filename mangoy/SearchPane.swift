@@ -1,0 +1,321 @@
+import AppKit
+import SwiftUI
+import MangoYCore
+
+/// P4 §6：全局搜索面。只做检索清单（带画布名与片段），不做问答、不做推荐；
+/// 无结果就明说没有，索引坏了就明说并给重建。
+struct SearchPane: View {
+    @EnvironmentObject private var model: WorkspaceModel
+    @FocusState private var queryFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            searchBar
+            scopeBar
+            Divider()
+            content
+        }
+        .background(Color(nsColor: .textBackgroundColor))
+        .onAppear { queryFocused = true }
+        .onChange(of: model.searchFocusToken) { _, _ in queryFocused = true }
+        .onMoveCommand { direction in
+            switch direction {
+            case .up: model.moveSearchCursor(-1)
+            case .down: model.moveSearchCursor(1)
+            default: break
+            }
+        }
+        .onExitCommand {
+            if model.searchQuery.isEmpty {
+                model.setMode(.canvas)
+            } else {
+                model.searchQuery = ""
+                model.refreshSearch()
+            }
+        }
+    }
+
+    // MARK: - 顶部
+
+    private var searchBar: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            TextField("搜索画布标题、标签和块正文", text: Binding(
+                get: { model.searchQuery },
+                set: { model.searchQuery = $0; model.scheduleSearch() }
+            ))
+            .textFieldStyle(.plain)
+            .font(.system(size: 14))
+            .focused($queryFocused)
+            .onSubmit { model.openSearchHit() }
+            if !model.searchQuery.isEmpty {
+                Button {
+                    model.searchQuery = ""
+                    model.refreshSearch()
+                } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 11))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.tertiary)
+                .help("清空搜索")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.1)))
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 8)
+    }
+
+    private var scopeBar: some View {
+        HStack(spacing: 8) {
+            Toggle(isOn: Binding(
+                get: { model.searchIncludeArchived },
+                set: { model.setSearchIncludeArchived($0) }
+            )) {
+                Text("含归档").font(.system(size: 11))
+            }
+            .toggleStyle(.checkbox)
+
+            let options = model.searchTagOptions()
+            if !options.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(options, id: \.tag.id) { option in
+                            tagChip(option.tag, count: option.count)
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+    }
+
+    private func tagChip(_ tag: Tag, count: Int) -> some View {
+        let selected = model.searchTag == tag.id
+        return Button {
+            model.toggleSearchTag(tag.id)
+        } label: {
+            Text("\(tag.name) \(count)")
+                .font(.system(size: 10, weight: selected ? .medium : .regular))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule().fill(selected ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.1))
+                )
+                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .help(selected ? "点击取消标签筛选" : "只看带这个标签的画布")
+    }
+
+    // MARK: - 状态与结果
+
+    @ViewBuilder
+    private var content: some View {
+        if case .broken(let reason) = model.searchStatus {
+            brokenView(reason)
+        } else {
+            let keyword = model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            if keyword.isEmpty {
+                introView
+            } else if model.searchHits.isEmpty {
+                noResultView(keyword)
+            } else {
+                resultList
+            }
+        }
+    }
+
+    private var resultList: some View {
+        VStack(spacing: 0) {
+            HStack {
+                let canvasCount = Set(model.searchHits.map(\.canvas)).count
+                Text(summaryText(canvasCount: canvasCount))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("↑↓ 选择 · ↩ 打开")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(Array(model.searchHits.enumerated()), id: \.element) { index, hit in
+                        resultRow(hit, index: index)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 16)
+            }
+        }
+    }
+
+    private func summaryText(canvasCount: Int) -> String {
+        var text = "在 \(canvasCount) 张画布中找到 \(model.searchTotal) 条"
+        if model.searchTotal > model.searchHits.count {
+            text += "（显示前 \(model.searchHits.count) 条，加个词缩小范围）"
+        }
+        if let tag = model.searchTag, let name = model.store.state.tags[tag]?.name {
+            text += " · 标签「\(name)」"
+        }
+        if model.searchIncludeArchived { text += " · 含归档" }
+        return text
+    }
+
+    private func resultRow(_ hit: BlockHit, index: Int) -> some View {
+        let selected = index == model.searchCursor
+        let canvasTitle = model.store.canvas(hit.canvas)?.title ?? "（画布已删除）"
+        return Button {
+            model.openSearchHit(at: index)
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Image(systemName: "rectangle.on.rectangle")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.tertiary)
+                    Text(canvasTitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if let title = hit.title, !title.isEmpty {
+                        Text("· \(title)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                Text(Self.snippet(hit))
+                    .font(.system(size: 13))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(selected ? Color.accentColor.opacity(0.12) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering { model.searchCursor = index }
+        }
+    }
+
+    /// 片段：命中位置前后各留约 28 字；命中词用强调色加粗，其余 `…` 收尾。
+    private static func snippet(_ hit: BlockHit) -> AttributedString {
+        let body = hit.body
+        guard !body.isEmpty else { return AttributedString("（没有正文）") }
+        let ns = body as NSString
+        let window = 28
+        var start = 0
+        var length = min(ns.length, 96)
+        if let range = hit.range, range.lowerBound < ns.length {
+            start = max(0, range.lowerBound - window)
+            let end = min(ns.length, range.upperBound + window)
+            length = max(0, end - start)
+        }
+        let slice = ns.substring(with: NSRange(location: start, length: length))
+        let prefix = start > 0 ? "…" : ""
+        let suffix = start + length < ns.length ? "…" : ""
+        let string = prefix + slice + suffix
+
+        let result = NSMutableAttributedString(
+            string: string,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 13),
+                .foregroundColor: NSColor.labelColor,
+            ]
+        )
+        if let range = hit.range {
+            let location = range.lowerBound - start + prefix.utf16.count
+            let mapped = NSRange(location: location, length: range.count)
+            if mapped.location >= 0, mapped.location + mapped.length <= (string as NSString).length {
+                result.addAttributes([
+                    .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+                    .foregroundColor: NSColor.controlAccentColor,
+                ], range: mapped)
+            }
+        }
+        return AttributedString(result)
+    }
+
+    private var introView: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 22))
+                .foregroundStyle(.tertiary)
+            Text("搜索画布标题、标签和块正文")
+                .font(.system(size: 13, weight: .medium))
+            Text("当前范围：\(model.searchIncludeArchived ? "含归档画布" : "全部非归档画布") · 已收录 \(model.indexedBlockCount) 个块")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            Text("⌘⇧F 随时回到这里")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func noResultView(_ keyword: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("没有找到与「\(keyword)」相关的内容")
+                .font(.system(size: 14, weight: .medium))
+            Text("· 试试更短的词")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            if let tag = model.searchTag, let name = model.store.state.tags[tag]?.name {
+                Button("去掉标签「\(name)」筛选") {
+                    model.toggleSearchTag(tag)
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 11))
+            }
+            if !model.searchIncludeArchived {
+                Text("· 归档画布未参与搜索")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func brokenView(_ reason: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                Text("本地索引坏了，画布都还能开")
+                    .font(.system(size: 13, weight: .medium))
+            }
+            Text(reason)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+            Button(model.searchRebuilding ? "正在重建…" : "重建索引") {
+                model.rebuildSearchIndex()
+            }
+            .disabled(model.searchRebuilding)
+            Text("索引是派生数据，会从画布内容重新生成，不动画布本身。")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}

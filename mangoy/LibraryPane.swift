@@ -62,13 +62,30 @@ struct LibraryPane: View {
 
             Divider()
             HStack(spacing: 6) {
-                Image(systemName: "circle.dashed").font(.system(size: 11))
-                Text("图谱 · P4 开放").font(.system(size: 11))
+                Button {
+                    model.setMode(.graph)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "circle.dashed").font(.system(size: 11))
+                        Text("图谱").font(.system(size: 11))
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(model.mode == .graph ? Color.accentColor : Color.secondary)
+                .help("知识图谱（⌃2）")
                 Spacer()
-                Image(systemName: "magnifyingglass").font(.system(size: 11))
-                Text("全局搜索 · P4").font(.system(size: 11))
+                Button {
+                    model.openGlobalSearch()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 11))
+                        Text("全局搜索").font(.system(size: 11))
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(model.mode == .search ? Color.accentColor : Color.secondary)
+                .help("搜索所有画布（⌘⇧F）")
             }
-            .foregroundStyle(.tertiary)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
