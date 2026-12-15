@@ -55,6 +55,8 @@ final class AgentSession: ObservableObject {
     @Published private(set) var elapsed: TimeInterval = 0
     /// 这一轮走的是编辑 loop（不是新建画布）
     @Published private(set) var isEditing = false
+    /// 对话写盘失败（P3 §6.3）：不丢内存右栏，但要说出来
+    @Published private(set) var traceWriteError: String?
 
     /// 两个 chip 的选择写 UserDefaults（doc 里写 `app_state`，P2 还没有这张表）
     @Published var model: DeepSeekClient.Model {
@@ -72,16 +74,27 @@ final class AgentSession: ObservableObject {
     private let secrets: SecretStore
     private let traceStore = AgentTraceStore()
     private var activeCanvas: CanvasID?
+    private var historyCanvas: CanvasID?
     private var runID = UUID()
     private var runPersisted = false
+    private var runOutcome: TurnOutcome = .done
+    private var runQuestion: String?
+    private var runChangeSet: UUID?
+    private var runInput = ""
 
     /// 右栏显示的全部轨迹：历史轮次（按时间）+ 进行中的这一轮
     var displayEntries: [TraceEntry] {
         history.flatMap(\.entries) + trace
     }
 
+    /// 右栏的对话轮（P3.1）：历史轮带 `outcome` / `changeSetID`，进行中的轮没有结局
+    var displayTurns: [AgentTurn] {
+        history.map(AgentTurn.from(run:)) + AgentTurn.turns(from: trace)
+    }
+
     /// 切画布 / 启动时载入该画布的历史轨迹
     func loadHistory(for canvas: CanvasID?) {
+        historyCanvas = canvas
         history = canvas.map { traceStore.runs(for: $0) } ?? []
         if !isRunning { trace = [] }
     }
@@ -232,9 +245,15 @@ final class AgentSession: ObservableObject {
         costYuan = 0
         elapsed = 0
         startedAt = Date()
-        trace = [.input(raw.trimmingCharacters(in: .whitespacesAndNewlines))]
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        runInput = trimmed
+        trace = [.input(trimmed)]
         runID = UUID()
         runPersisted = false
+        runOutcome = .done
+        runQuestion = nil
+        runChangeSet = nil
+        traceWriteError = nil
         activeCanvas = nil
 
         if case .new = parsed.scope {
@@ -248,6 +267,9 @@ final class AgentSession: ObservableObject {
             inputLabel = Self.editLabel(for: parsed)
             isEditing = true
             activeCanvas = workspace.selectedCanvas
+            if let canvas = activeCanvas {
+                beginRun(canvas: canvas, input: trimmed)
+            }
             task = Task { [weak self] in
                 await self?.executeEdit(parsed, workspace: workspace)
             }
@@ -269,7 +291,7 @@ final class AgentSession: ObservableObject {
 
     private func execute(_ input: AgentInput, workspace: WorkspaceModel) async {
         defer { task = nil }
-        let run = RunPlan(model: model.rawValue, thinking: thinking)
+        let run = RunPlan(model: model.rawValue, thinking: thinking, turnID: runID)
         do {
             let key = try key()
             let chat = ChatClient(key: key)
@@ -385,7 +407,7 @@ final class AgentSession: ObservableObject {
             let land = pushTrace(.tool("canvas", summary: "落块 \(draft.sections.count) 块 · \(draft.relations.count) 条关系"))
             let plan = DraftComposer.plan(draft, canvasSize: Size(CanvasSizePreset.current.size), sources: sources)
             guard let installed = AgentInstaller.install(plan, sources: sources,
-                                                          origin: .agent(session: run.sessionID),
+                                                          origin: .agent(session: run.turnID),
                                                           intent: "整理 \(draft.title)", model: workspace) else {
                 let why = workspace.errorMessage ?? "落块失败"
                 updateTrace(land) {
@@ -395,11 +417,14 @@ final class AgentSession: ObservableObject {
                 }
                 throw Failure(message: why)
             }
+            // DAG 落块前还不知道画布 id：start 行只能在落块后立刻写（落块是原子的一笔，不会留半张）
             activeCanvas = installed.canvas
+            runChangeSet = installed.changeSet
+            beginRun(canvas: installed.canvas, input: runInput)
             workspace.needsInitialFit = true
             let heights = await measure(installed.blocks, in: workspace)
             let second = AgentInstaller.applyMeasured(heights, plan: plan, installed: installed,
-                                                      origin: .agent(session: run.sessionID), model: workspace)
+                                                      origin: .agent(session: run.turnID), model: workspace)
             workspace.fit()
             // 溢出 = 块被夹进界内、可能互相压住：必须说出来，不能让人以为排版成了
             let overflowNote: String? = second.overflowed
@@ -413,9 +438,11 @@ final class AgentSession: ObservableObject {
 
             elapsed = Date().timeIntervalSince(startedAt)
             if case .fallback = outcome {
+                runOutcome = .failed
                 pushTrace(.output("结构没成，已按段落落地（\(draft.sections.count) 块纯文本）", failed: true))
                 phase = .failed
             } else {
+                runOutcome = .done
                 pushTrace(.output("已生成《\(draft.title)》：\(draft.sections.count) 块 · \(draft.relations.count) 条关系"))
                 phase = .done
             }
@@ -425,6 +452,7 @@ final class AgentSession: ObservableObject {
             finishCancelled(run, rollbackNote: nil)
         } catch {
             let message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            runOutcome = .failed
             pushTrace(.output(message, failed: true))
             phase = .failed
             elapsed = Date().timeIntervalSince(startedAt)
@@ -440,7 +468,7 @@ final class AgentSession: ObservableObject {
     private func executeEdit(_ parsed: ParsedInput, workspace: WorkspaceModel) async {
         defer { task = nil }
         Self.debugLog("edit start: \(parsed.instruction.prefix(40))")
-        let run = RunPlan(model: model.rawValue, thinking: thinking)
+        let run = RunPlan(model: model.rawValue, thinking: thinking, turnID: runID)
         var changeSet: UUID?
         var canvasID: CanvasID?
         do {
@@ -499,7 +527,7 @@ final class AgentSession: ObservableObject {
                     summary: CanvasSummary.render(snapshot, aliases: aliases))),
             ]
 
-            let origin = Origin.agent(session: run.sessionID)
+            let origin = Origin.agent(session: run.turnID)
             var writes = 0
             var gets = 0
             var deleted = 0
@@ -529,6 +557,7 @@ final class AgentSession: ObservableObject {
                         throw Failure(message: workspace.errorMessage ?? "写画布失败")
                     }
                     changeSet = result.changeSet.id
+                    runChangeSet = result.changeSet.id
                 }
             }
 
@@ -882,10 +911,14 @@ final class AgentSession: ObservableObject {
             elapsed = Date().timeIntervalSince(startedAt)
             phase = .done
             if let askedQuestion {
+                runOutcome = .asked
+                runQuestion = askedQuestion
                 pushTrace(.output("它想先确认：\(askedQuestion) —— 回一句就好"))
             } else if let overBudget {
+                runOutcome = .overBudget
                 pushTrace(.output("\(overBudget)：已完成 \(writes) 个动作。还可以再说一句接着改。"))
             } else if let finishSummary, !finishSummary.isEmpty {
+                runOutcome = .done
                 pushTrace(.output(finishSummary))
             }
             finishRun()
@@ -896,6 +929,7 @@ final class AgentSession: ObservableObject {
         } catch {
             let rolled = rollback(changeSet: changeSet, canvas: canvasID, workspace: workspace)
             let message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            runOutcome = .failed
             pushTrace(.output(rolled && !message.contains("撤回") ? "\(message)（本轮改动已撤回）" : message,
                               failed: true))
             phase = .failed
@@ -991,14 +1025,16 @@ final class AgentSession: ObservableObject {
     private final class RunPlan {
         let model: String
         let thinking: ThinkingLevel
-        let sessionID = UUID()
+        /// = TurnID = runID（P3：事件流 origin 与对话记录同一个 UUID）
+        let turnID: UUID
         var searches = 0
         var fetches = 0
         var chats = 0
 
-        init(model: String, thinking: ThinkingLevel) {
+        init(model: String, thinking: ThinkingLevel, turnID: UUID) {
             self.model = model
             self.thinking = thinking
+            self.turnID = turnID
         }
     }
 
@@ -1097,19 +1133,35 @@ final class AgentSession: ObservableObject {
         if Task.isCancelled { throw CancellationError() }
     }
 
+    /// 开轮记号（P3 §3）：第一次写画布之前落 `start` 行 —— 只有它能在崩溃后说出"这一轮开过"。
+    private func beginRun(canvas: CanvasID, input: String) {
+        do {
+            try traceStore.appendStart(TraceStart(runID: runID, startedAt: startedAt, input: input),
+                                       canvas: canvas)
+        } catch {
+            Self.debugLog("trace start 落盘失败: \(error)")
+            traceWriteError = "对话没存下来：\(error)"
+        }
+    }
+
     /// 一轮结束（成功 / 失败 / 取消都走）：把这一轮落进画布历史，重开画布还能回看。
     /// 落盘失败就把 trace 留在内存里，不丢用户在眼前看到的东西。
     private func finishRun() {
-        guard let canvas = activeCanvas, !runPersisted, trace.count > 1 else { return }
+        guard let canvas = activeCanvas, !runPersisted else { return }
         runPersisted = true
         let run = TraceRun(id: runID, startedAt: startedAt,
-                           seconds: Date().timeIntervalSince(startedAt), entries: trace)
+                           seconds: Date().timeIntervalSince(startedAt), entries: trace,
+                           changeSetID: runChangeSet, outcome: runOutcome,
+                           question: runQuestion, model: model.rawValue)
         do {
             try traceStore.append(run, canvas: canvas)
-            history.append(run)
+            // 跑一半切去别的画布：这一轮属于 activeCanvas，不能塞进当前显示画布的历史
+            if historyCanvas == canvas { history.append(run) }
             trace = []
+            traceWriteError = nil
         } catch {
             Self.debugLog("trace 落盘失败: \(error)")
+            traceWriteError = "对话没存下来：\(error)"
         }
     }
 
@@ -1117,6 +1169,7 @@ final class AgentSession: ObservableObject {
     /// 不写这一行的话，界面上和"还没跑过"长得一模一样。
     private func finishCancelled(_ run: RunPlan, rollbackNote: String?) {
         phase = .cancelled
+        runOutcome = .cancelled
         elapsed = Date().timeIntervalSince(startedAt)
         let summary = AgentRunSummary.cancelled(searches: run.searches,
                                                 fetches: run.fetches,

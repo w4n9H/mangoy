@@ -54,4 +54,19 @@ final class AgentTurnTests: XCTestCase {
     func testEmptyEntriesProduceNoTurns() {
         XCTAssertTrue(AgentTurn.turns(from: []).isEmpty)
     }
+
+    func testTurnFromRunCarriesOutcomeAndChangeSet() {
+        let cs = UUID()
+        let run = TraceRun(id: UUID(), startedAt: Date(timeIntervalSince1970: 10), seconds: 4.2,
+                           entries: [.input("加一块"), .tool("canvas.add_block", status: .ok), .output("加好了")],
+                           changeSetID: cs, outcome: .overBudget, question: nil, model: "deepseek-flash")
+        let turn = AgentTurn.from(run: run)
+        XCTAssertEqual(turn.id, run.id)
+        XCTAssertEqual(turn.input?.summary, "加一块")
+        XCTAssertEqual(turn.steps.count, 1)
+        XCTAssertEqual(turn.outputs.map(\.summary), ["加好了"])
+        XCTAssertEqual(turn.outcome, .overBudget)
+        XCTAssertEqual(turn.changeSetID, cs)
+        XCTAssertEqual(turn.durationSeconds, 4.2)
+    }
 }

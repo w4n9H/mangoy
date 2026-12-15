@@ -9,7 +9,7 @@ import MangoYCore
 struct InspectorPane: View {
     @EnvironmentObject private var session: AgentSession
 
-    private var turns: [AgentTurn] { AgentTurn.turns(from: session.displayEntries) }
+    private var turns: [AgentTurn] { session.displayTurns }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -115,8 +115,23 @@ private struct TurnView: View {
                         }
                     }
                     ForEach(turn.outputs) { OutputView(entry: $0) }
+                    if let label = turn.outcome?.label {
+                        Text(label)
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(badgeColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(badgeColor.opacity(0.12)))
+                    }
                 }
             }
+        }
+    }
+
+    private var badgeColor: Color {
+        switch turn.outcome {
+        case .failed, .interrupted: return .orange
+        default: return .secondary
         }
     }
 }

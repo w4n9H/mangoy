@@ -1,5 +1,27 @@
 import Foundation
 
+/// 一轮的结局（P3 §3）：右栏的轮尾标和"异常态清晰"全靠它，不靠猜 entries。
+public enum TurnOutcome: String, Hashable, Codable, Sendable {
+    case done
+    case asked
+    case overBudget
+    case failed
+    case cancelled
+    case interrupted
+
+    /// 轮尾标文案；`done` 不挂标（好轮次不需要盖章）
+    public var label: String? {
+        switch self {
+        case .done: return nil
+        case .asked: return "问到一半"
+        case .overBudget: return "到上限"
+        case .failed: return "失败"
+        case .cancelled: return "已取消"
+        case .interrupted: return "异常退出"
+        }
+    }
+}
+
 /// 右栏 Agent 轨迹的一条（P2a UI 改版）：**思考 / 工具调用 / 输出**，按发生顺序追加。
 ///
 /// 不再有"阶段条"：⓪–⑤ 的固定步骤是流水线的形状，不是用户想看的；
