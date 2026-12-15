@@ -11,9 +11,18 @@ public final class CanvasAliasTable: @unchecked Sendable {
 
     public init() {}
 
-    /// loop 开始时按画布顺序填表（已存在的块保持原别名）。
+    /// loop 开始时按画布顺序填表（旧语义；P3 起 loop 走 `sync(from:present:)` 用画布级稳定号）
     public func seed(_ ids: [BlockID]) {
         for id in ids where aliasByID[id] == nil { register(id) }
+    }
+
+    /// 与画布级 `CanvasAliasBook` 对齐（P3 §4.2）：只保留**当前还在画布上**的块，
+    /// 删掉的块在表里消失（模型再引用它就是 unknown_block），但号不回收（`nextIndex` 跟着画布走）。
+    public func sync(from book: CanvasAliasBook, present: Set<BlockID>) {
+        let kept = book.mapping.filter { present.contains($0.value) }
+        idByAlias = kept
+        aliasByID = Dictionary(uniqueKeysWithValues: kept.map { ($0.value, $0.key) })
+        nextIndex = book.nextAliasNumber
     }
 
     @discardableResult

@@ -83,13 +83,19 @@ final class AgentSession: ObservableObject {
     private var runInput = ""
 
     /// 右栏显示的全部轨迹：历史轮次（按时间）+ 进行中的这一轮
-    var displayEntries: [TraceEntry] {
-        history.flatMap(\.entries) + trace
+    /// 进行中的这一轮只属于它自己的画布（P3 §3）：切到别的画布时右栏不能串出旧画布的活
+    private var liveTraceVisible: Bool {
+        guard let activeCanvas else { return true } // 新建画布落块前还没有 activeCanvas，挂在当前视图
+        return activeCanvas == historyCanvas
     }
 
-    /// 右栏的对话轮（P3.1）：历史轮带 `outcome` / `changeSetID`，进行中的轮没有结局
+    var displayEntries: [TraceEntry] {
+        history.flatMap(\.entries) + (liveTraceVisible ? trace : [])
+    }
+
+    /// 右栏的对话轮：历史轮带 `outcome` / `changeSetID`，进行中的轮没有结局
     var displayTurns: [AgentTurn] {
-        history.map(AgentTurn.from(run:)) + AgentTurn.turns(from: trace)
+        history.map(AgentTurn.from(run:)) + (liveTraceVisible ? AgentTurn.turns(from: trace) : [])
     }
 
     /// 切画布 / 启动时载入该画布的历史轨迹
@@ -524,7 +530,10 @@ final class AgentSession: ObservableObject {
                 ChatMessage(role: .user, content: AgentPrompts.editUser(
                     instruction: parsed.instruction,
                     sources: sourceNotes,
-                    summary: CanvasSummary.render(snapshot, aliases: aliases))),
+                    summary: CanvasSummary.render(snapshot, aliases: aliases),
+                    prior: AgentContext.priorBlock(turns: AgentContext.priorTurns(from: history) { cs in
+                        workspace.store.isUndone(cs, canvasID: canvas)
+                    }))),
             ]
 
             let origin = Origin.agent(session: run.turnID)
@@ -631,7 +640,7 @@ final class AgentSession: ObservableObject {
                                                     title: title, text: text, source: record)
                     }
                     guard let newID = created else { throw Failure(message: "加块没拿到 id") }
-                    aliases.register(newID)
+                    // 别名跟着画布级稳定表走（makeSnapshot 里同步）；不再在本轮临时排号
                     snapshot = makeSnapshot(canvas, workspace: workspace, aliases: aliases)
                     let heights = await measure([newID], in: workspace)
                     return try await settle(newID, heights: heights)
@@ -960,7 +969,8 @@ final class AgentSession: ObservableObject {
             if abs(lhs.frame.y - rhs.frame.y) > 0.5 { return lhs.frame.y < rhs.frame.y }
             return lhs.frame.x < rhs.frame.x
         }
-        aliases.seed(blocks.map(\.id))
+        // P3 §4.2：别名用画布级稳定表（bN 跨轮不变），删掉的块在本轮表里消失但号不回收
+        aliases.sync(from: workspace.store.aliasBook(canvas), present: Set(blocks.map(\.id)))
         let items = blocks.map { block in
             CanvasSnapshot.Item(id: block.id, kind: block.kind, title: block.title, text: block.text,
                                 frame: block.frame, style: block.style)

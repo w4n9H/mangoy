@@ -24,6 +24,8 @@ public final class CanvasStore {
     private var undoneChanges: [CanvasID: Set<UUID>] = [:]
     private var undoStacks: [CanvasID: [UUID]] = [:]
     private var redoStacks: [CanvasID: [UUID]] = [:]
+    /// P3 §4.2：画布级稳定别名（由事件流派生，块号只增不减）
+    private var aliasBooks: [CanvasID: CanvasAliasBook] = [:]
 
     /// nonisolated：构造不碰任何隔离状态，但**默认参数是在非隔离上下文求值的**，
     /// 不标这个的话 `WorkspaceModel(store: CanvasStore())` 的默认值会编不过。
@@ -65,6 +67,7 @@ public final class CanvasStore {
                 guard !events.isEmpty else { continue }
                 try log.append(events, canvas: canvasID)
                 journal[canvasID] = events
+                aliasBooks[canvasID] = CanvasAliasBook(events: events)
                 Self.replay(events, canvas: canvasID, into: &loaded, skipping: [])
                 try projection.rebuild(canvasID, from: events, skipping: [])
                 undoStacks[canvasID] = Self.undoStack(in: events)
@@ -73,6 +76,7 @@ public final class CanvasStore {
             }
 
             journal[canvasID] = read.events
+            aliasBooks[canvasID] = CanvasAliasBook(events: read.events)
             let skipped = Self.undoneChangeSets(in: read.events)
             undoStacks[canvasID] = Self.undoStack(in: read.events)
 
@@ -205,6 +209,7 @@ public final class CanvasStore {
         }
 
         journal[plan.canvasID, default: []].append(contentsOf: changeSet.events)
+        observeAliases(changeSet.events, canvas: plan.canvasID)
         for event in changeSet.events {
             state.apply(event)
         }
@@ -340,6 +345,7 @@ public final class CanvasStore {
                                   ts: builder.now,
                                   events: builder.events)
         journal[canvasID, default: []].append(contentsOf: builder.events)
+        observeAliases(builder.events, canvas: canvasID)
         // 与单条 apply 同样的收尾：重做栈清空、撤销栈入一条、落盘一次
         redoStacks[canvasID] = []
         if builder.pushesUndo {
@@ -365,6 +371,18 @@ public final class CanvasStore {
 
     private func nextSeq(for canvasID: CanvasID) -> Int {
         (journal[canvasID]?.count ?? 0) + 1
+    }
+
+    /// 新写入的事件里若有 blockAdd，就把新块号收进画布级别名表（P3 §4.2）
+    private func observeAliases(_ events: [Event], canvas canvasID: CanvasID) {
+        var book = aliasBooks[canvasID] ?? CanvasAliasBook()
+        book.ingest(events)
+        aliasBooks[canvasID] = book
+    }
+
+    /// 画布级稳定别名表（只读快照；loop 每轮从这里同步 `CanvasAliasTable`）
+    public func aliasBook(_ canvasID: CanvasID) -> CanvasAliasBook {
+        aliasBooks[canvasID] ?? CanvasAliasBook()
     }
 
     private func pushUndo(_ id: UUID, for canvasID: CanvasID) {
@@ -404,6 +422,7 @@ public final class CanvasStore {
                 undoneChanges[canvasID] = nil
                 undoStacks[canvasID] = nil
                 redoStacks[canvasID] = nil
+                aliasBooks[canvasID] = nil
             } catch {
                 lastPersistenceError = "删除画布文件失败：\(error)"
             }

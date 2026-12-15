@@ -132,11 +132,13 @@ public enum AgentPrompts {
     8. 没有 bash，也不要要求执行命令；读文件用 read/ls/grep，外部信息用 search/fetch，不许想象文件内容。
     9. 这条通道**只改当前画布**。用户要「再生成一张 / 新建画布」时，直接 done 说明：新建请按 ⌘N。
     10. 这一步的输出只有 JSON —— 收到 {"ok":true,…} 或 {"ok":false,…} 后决定下一步。
+    11. bN 是画布级稳定编号（跨轮不变，删掉的号不回收）。【前情】只是认指代的索引，**冲突时以【当前画布】为准**；前情里出现过但当前摘要里没有的块当作已经没了，不许凭记忆去改它。
     """
 
     public static func editUser(instruction: String,
                                 sources: [String],
                                 summary: String,
+                                prior: String = "",
                                 now: Date = Date()) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -146,6 +148,7 @@ public enum AgentPrompts {
 
         var parts: [String] = []
         parts.append("当前时间：\(formatter.string(from: now))（\(zone)）")
+        if !prior.isEmpty { parts.append(prior) }
         parts.append("当前画布摘要：\n\(summary)")
         parts.append("用户指令：\(instruction.isEmpty ? "（没说别的，按来源内容处理这张画布）" : instruction)")
         if !sources.isEmpty {
