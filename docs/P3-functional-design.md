@@ -1,6 +1,6 @@
 # P3 会话与撤销：跨轮可追溯（设计稿）
 
-> 状态：**草案 v1 · 2026-12-15**，未开工。前置：P2a 已交付（tag `0.0.2`，门禁 272 绿）。
+> 状态：**已实现（P3.1–P3.5 门禁绿，300 用例；P3.6 文档同步）· 2026-12-15**。前置：P2a 已交付（tag `0.0.2`，门禁 272 绿）。
 > 输入：`P0-functional-design.md` §4 的 P3 行（产出：同画布连续追问的会话记录 / "本轮变更"整组撤销 / 离线异常态清晰；门禁：多轮改 5 次不串味、撤销回到上一轮、kill -9 后会话可恢复）。
 > 这一页只回答一件事：**同一张画布上说完一句再说下一句，前后能不能接上、能不能整轮退回去、中途出事了画布和对话还说不说得清。**
 > 不改 P2a 的 loop 协议、工具集、预算；不改 D1（事件流是画布唯一真相）。
@@ -150,7 +150,7 @@
 | 没有 `start` 也没有 `finish`，但有孤立 agent cs（极旧版本） | 不猜；不动画布。脏数据交给人 |
 
 - **幂等**：合成 `finish` 追加回 trace 文件后，下次启动折叠不再是 interrupted，重复启动零副作用。落盘失败就保留 interrupted 状态，下次再试。
-- **谁做**：Core 新增 `AgentRecovery.recover(log:traceStore:store:)`，在 `CanvasStore.open` 之后、UI 起来之前跑一遍；纯逻辑可离线单测。
+- **谁做**：Core 新增 `AgentRecovery.recover(store:traceStore:now:)`，在 `CanvasStore.open` 之后、UI 起来之前跑一遍（`mangoyApp.swift` 的 model 初始化里）；纯逻辑可离线单测（`AgentRecoveryTests` 五条）。
 - **接受的边界（写明不藏）**：kill 恰好落在"最后一条事件已写盘"和"`finish` 行写盘"之间的毫秒窗口 → 这轮本来成了，重启会按 `interrupted` 撤回。对用户是一句「上次异常退出」；取舍是**宁丢一轮改动，不留半张不知道算不算的数**。
 - 恢复出来的轮次本身就在右栏可见，不再弹额外警告框。
 
@@ -163,7 +163,7 @@
 
 ### 6.3 持久化 / 索引异常可见
 
-- `lastPersistenceError` 不再 3 秒闪完就没了：**画布顶部常驻一条细黄条**「改动还没写进磁盘：…」，下次写成功自动消失；点击展开看原因。
+- `lastPersistenceError` 不再 3 秒闪完就没了：**画布顶部常驻一条细橙条**「改动还没写进磁盘：…」（原因直接平铺，未做点击展开），下次写成功自动消失。
 - trace 写盘失败：不丢内存右栏，**footer 常驻一行**「对话没存下来：…」。
 - 启动 `bootIssues` 的 `recoveredFromProjection` 维持既有 alert；新增的恢复动作靠 interrupted 轮自述。
 
@@ -270,3 +270,15 @@ public struct TraceRun: Codable, Hashable, Sendable {
 | P3.4 | 冻结 + 异常态：turn lock、失败回填/重发、常驻警示条 | 手测 #5/#6/#8 |
 | P3.5 | 崩溃恢复：`AgentRecovery` + 真机 `kill -9` | 9.1 #6 绿；手测 #4 |
 | P3.6 | 五轮真机整条剧本 + `scripts/gate.sh` | 9.2 全表过，等拍板再 commit |
+
+---
+
+## 13. 落地记录（2026-12-15）
+
+- `2404c09` P3.1 会话记录 v2；`dd55e93` P3.2 撤销可见化；`6605c50` P3.3 跨轮不串味；`ace965b` P3.4 冻结与异常态；`5bf206c` P3.5 崩溃恢复。
+- 与设计稿的差异：
+  - `AgentRecovery` 入口是 `recover(store:traceStore:now:)`（不需要 `log` 参数，画布列表取 `store.canvases(includingArchived:)`）。
+  - 持久化警示条原因直接平铺，未做点击展开。
+  - 运行中只读的视觉反馈是输入条上一行「画布暂时只读」+ 顶部拖块/编辑被 `canEdit` 拒绝并 flash 提示。
+- 真机已验：kill -9（start 已落盘、无画布事件）→ 重启补合成 finish「上次异常退出，没来得及改画布」标记「异常退出」+「重发这一句」，再启一次零新增行（幂等）；真 key 单轮「把问题那块改短一点」→ finish 带 `outcome=done` + `changeSetID`，右栏 5 个动作 +「撤销本轮」。
+- 真机未验：9.2 #1/#2/#3/#5/#6/#7/#8 的交互剧本（本机未授权 System Events 辅助功能，键盘/鼠标无法脚本驱动），需手点过一遍。
