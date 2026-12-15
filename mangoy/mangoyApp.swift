@@ -7,16 +7,30 @@ struct MangoYApp: App {
     /// 演示数据只在"库是空的"且显式开了 demo 时铺一次——落盘走的是和正式使用完全同一条路，
     /// 所以演示模式也能验崩溃恢复（配合 `MANGOY_HOME` 指到临时目录）。
     @StateObject private var model: WorkspaceModel = {
+        #if DEBUG
+        PerfProbe.mark("init-start")
+        #endif
         guard let store = try? CanvasStore.open(.standard) else {
             let fallback = WorkspaceModel(store: CanvasStore())
             fallback.errorMessage = "打不开 ~/.mangoy，本次改动不会保存"
             return fallback
         }
+        #if DEBUG
+        PerfProbe.mark("store-open-done")
+        #endif
         // P3 §6.1：UI 起来之前把上次异常退出没收尾的轮次收口（撤回未定稿轮 + 合成 finish）
         AgentRecovery.recover(store: store, traceStore: AgentTraceStore())
         DebugSeed.seedIfNeeded(store)
         DebugSeed.seedGraphDemoIfNeeded(store)
-        return WorkspaceModel(store: store)
+        DebugSeed.seedPerfLibIfNeeded(store)
+        #if DEBUG
+        PerfProbe.mark("seed-done")
+        #endif
+        let created = WorkspaceModel(store: store)
+        #if DEBUG
+        PerfProbe.mark("model-ready")
+        #endif
+        return created
     }()
 
     var body: some Scene {
@@ -199,5 +213,87 @@ enum DebugSeed {
         }
         _ = try? store.apply(.linkCanvases(from: ids[0], to: ids[5], label: .supports, bidirectional: true))
         _ = try? store.apply(.linkCanvases(from: ids[3], to: ids[9], label: .cites, bidirectional: false))
+    }
+
+    /// P6.2 走查口子：`MANGOY_PERF_LIB=1` 时铺基准库（20 画布；首张 200 块 + 其余 19 张各 5 块，
+    /// 外加标签与画布关联）。只在空库上铺一次，供拖拽帧率 / 搜索 / 图谱 / 启动基线测量。
+    @MainActor
+    static func seedPerfLibIfNeeded(_ store: CanvasStore) {
+        guard ProcessInfo.processInfo.environment["MANGOY_PERF_LIB"] == "1" else { return }
+        guard store.canvases(includingArchived: true).isEmpty else { return }
+        let tags = ["方法论", "知识管理", "设计", "研究", "产品", "写作", "阅读", "系统"]
+        let kinds: [BlockKind] = [.text, .webSummary, .docSummary, .text]
+        var ids: [CanvasID] = []
+        for index in 0..<20 {
+            guard let created = try? store.apply(
+                .createCanvas(title: "基准画布 \(index + 1)", size: Size(CanvasDefaults.size))
+            ), let raw = created.newID else { continue }
+            let id = CanvasID(raw: raw)
+            ids.append(id)
+            _ = try? store.apply(.setCanvasTags(id, [tags[index % tags.count], tags[(index + 3) % tags.count]]))
+        }
+        guard let first = ids.first else { return }
+
+        // 其余 19 张各 5 块（搜索 / 图谱用；先铺，保证最后更新的首张打开即 200 块）
+        let words = ["信息", "结构", "来源", "原则", "知识"]
+        for (offset, canvas) in ids.dropFirst().enumerated() {
+            for row in 0..<5 {
+                _ = try? store.apply(
+                    .addBlock(
+                        canvas: canvas,
+                        kind: .text,
+                        frame: Frame(x: 120 + CGFloat(row) * 340, y: 140, width: 300, height: 90),
+                        title: "要点 \(offset + 1)-\(row + 1)",
+                        text: "基准库第 \(offset + 2) 张画布，主题是\(words[(offset + row) % words.count])与\(words[(offset + row + 2) % words.count])。",
+                        source: nil
+                    )
+                )
+            }
+        }
+
+        // 首张：200 块 10×20 栅格（210×60，间距 20/12），占满 2400×1600 画布
+        var firstBlocks: [BlockID] = []
+        for index in 0..<200 {
+            let col = index % 10
+            let row = index / 10
+            let frame = Frame(
+                x: 48 + CGFloat(col) * 230,
+                y: 44 + CGFloat(row) * 74,
+                width: 210,
+                height: 60
+            )
+            if let block = try? store.apply(
+                .addBlock(
+                    canvas: first,
+                    kind: kinds[index % kinds.count],
+                    frame: frame,
+                    title: "块 \(index + 1)",
+                    text: "这是基准库第 \(index + 1) 条内容，用来量 200 块画布的平移、缩放与拖拽帧率。",
+                    source: nil
+                )
+            ), let raw = block.newID {
+                firstBlocks.append(BlockID(raw: raw))
+            }
+        }
+        if firstBlocks.count >= 60 {
+            for index in 0..<40 {
+                let from = firstBlocks[index]
+                let to = firstBlocks[min(firstBlocks.count - 1, index + 10)]
+                _ = try? store.apply(.addRelation(from: from, to: to, label: .supports, bidirectional: false))
+            }
+        }
+
+        // 画布关联：图谱 20 节点 + ~24 边
+        let labels: [RelationLabel] = [.supports, .cites, .contrasts, .extends]
+        for index in stride(from: 0, to: ids.count, by: 3) where index + 1 < ids.count {
+            _ = try? store.apply(.linkCanvases(from: ids[index], to: ids[index + 1],
+                                               label: labels[(index / 3) % labels.count],
+                                               bidirectional: index % 6 == 0))
+            _ = try? store.apply(.linkCanvases(from: ids[index], to: ids[(index + 5) % ids.count],
+                                               label: .extends, bidirectional: false))
+        }
+
+        // 基准库默认打开首张（200 块）：rename 会刷新 updatedAt，让它排在画布列表最前
+        _ = try? store.apply(.renameCanvas(first, "基准画布 1 · 200 块"))
     }
 }

@@ -565,3 +565,65 @@ struct MetricEvent: Codable, Sendable {
 - §7.2 视觉手测项：1（浅 / 深 / 跟随系统三档的**即时切换点击**）、2（左栏悬停 / 搜索 / 归档 / chip 点击）、3（拖拽 / 平移 / 缩放 / 框选 / 连线 / 缩放条 / 标题双击）、4（输入条聚焦环 / chip / 发送停止）、5（搜索键盘上下 / 点引用跳回）、6（图谱拖拽 / 建边删边 / 筛选点击）的**鼠标点击交互**仍需人工点验；静态布局与浅 / 深可读性已通过截图归档核对。
 
 **未做 / 遗留**：`MANGOY_THEME_SHOWCASE`（设计标注可选，未加）；§7.2 的鼠标交互人工点验；P6.2 性能、P6.3 快捷键 / 空态 / 指标。
+
+### P6.2 性能与代码审查（2026-12-15）
+
+**基准场景与走查口子（仅 DEBUG）**
+- `MANGOY_HOME=/tmp/mangoy-perf-home` + `DebugSeed.seedPerfLibIfNeeded`（`MANGOY_PERF_LIB=1` 首次生成）：20 张画布，首张 200 块（10×20 栅格 210×60） + 40 关系，其余 19 张各 5 块。
+- 新增 `mangoy/PerfProbe.swift`（整文件 `#if DEBUG`，已登记 `project.pbxproj`）：`mark/time/beginFrames/beginDrive/stopDrive/recordFrame/endFrames` 与 `PerfFrameProbe`（`CADisplayLink` 帧间隔统计）；`MANGOY_PERF_LOG`、`MANGOY_PERF_MODE=pan|pan100|zoom|graphpan`、`MANGOY_PERF_SEARCH=1` 驱动脚本见 `/tmp/perf_run.sh`（未入库）。
+- 关键环境坑：每次重建后调试包签名变化会触发系统钥匙串授权框（`SecurityAgent`），把首帧拖到 20–40s 且抢焦点降帧 → `KeychainSecretStore.secret(for:)` 在 DEBUG 且 `MANGOY_PERF_LOG != nil` 时直接返回 nil（走查不读取用户真实 key），驱动脚本每秒清理 `SecurityAgent` 并激活前台。
+- 本机 idle 基线仅 30fps、>33ms 占 50–60%（显示链路/环境）；优化后与 idle 对比判断收益，`maxGap` 为卡顿判据。
+
+**基线 → 优化后（200 块基准画布，各 2 次）**
+
+| 场景 | 优化前 | 优化后 | 说明 |
+|---|---|---|---|
+| 平移 pan（fit 总览 ~25%） | 9.2–10.9fps，>33ms≈90%，maxGap 133–337ms | **30.0fps** ×2，>33ms 58.4/61.8%（idle 54–56%），maxGap 36.4–38.2ms | 与 idle 同量级 |
+| 交互相放 zoom（sin 预览 35%，结束提交） | 4.7fps（`blockBody` 每帧 ×200） | **30.1fps** ×2，maxGap 33.4ms；提交后 900ms 观察窗单次重排 maxGap 173.6–194.8ms | 提交瞬时重排 <200ms；提交写回同步耗时 0.06–0.07ms |
+| 细节态平移 pan100（100%） | ≈10fps | **28.7–28.9fps** ×2，maxGap 72.3–76.2ms | idle 上限 30fps |
+| 图谱平移 graphpan（20 节点 79 边） | 未单独量基线 | **30.0fps** ×2，maxGap 56.0–56.6ms | `graphNodes=20` |
+| 启动（200 块） | `model-ready` ≈320–440ms，`first-canvas` ≈0.6–1.5s | `model-ready` +1300–1492ms、`first-canvas` +1785–1979ms（debug 壳 + 本机负载；系统忙时分别 +1664–1677 / +2175–2183，同时 idle maxGap 55–128ms） | 无 >200ms 启动卡顿；无功能回归 |
+| 搜索（5 词） | — | `prepare-search` 0.35–0.63ms；每词 `search` 0.33–1.79ms | 极快 |
+| 图谱快照 / 布局 | — | `graph-snapshot` 10.49ms；`graph-layout` 42.42ms（20 节点 / 79 边） | 仅改查询时触发 |
+| 服务页调用记录 | — | `service-calls-refresh` 1.51–6.14ms（50 条 / 1.5s 轮询） | 视图存活期间轮询，可接受 |
+
+**热点定位与处理**
+- 定位：`sample` 调用图（主线程）显示耗时集中在 `CA::Transaction::commit → NSDisplayCycleFlush → layoutIfNeeded → _NSViewLayout → SwiftUI → AG::Graph::UpdateStack::update/propagate_dirty`，即 SwiftUI 布局 / AttributeGraph 重算，而非业务计算。
+- 方案（混合：总览态栅格缓存 + 细节态视口裁切 + 交互缩放预览）：
+  1. **平移隔离观察层**：`WorkspaceModel.pan` 不再 `@Published`，委托给轻量 `CanvasViewportState`（`@Published pan/liveZoomScale/liveZoomAnchor/liveZoomTarget` + `CanvasCullState`）；`CanvasViewportTransform`（`@ObservedObject`）只做 `content.scaleEffect(...).offset(pan)`，平移每帧不重跑 `CanvasPane.body`。`CanvasCullState` 只在 pan 偏离裁切锚点 >48pt 或缩放预览变化时更新。
+  2. **总览态（zoom < 0.6）**：`CanvasBoardContent`（Equatable，承载 `RelationLayer` + `ForEach(blocks)`，块 `.equatable()`）整体 `.drawingGroup()` 缓存成一张位图（最大 60% ≈ 1440×960pt @2x），平移/预览只变换图层。原生 `Menu` 不能进 Metal 栅格 → 卡片加 `showsMenu`（总览 false / 细节 true），总览选中块由外部 `BlockMenuOverlay`（含外观 popover）叠在栅格之上；修复前 hover/选中菜单显示为黄底禁止图标。
+  3. **细节态（zoom ≥ 0.6）**：`CulledBoardLayer` 观察 `cull`，按“裁切锚点 + 预览缩放反推”只实例化视口 + 96pt 缓冲内的块（100% 时约 40 块），关系只保留两端可见的。
+  4. **交互缩放预览**：`beginZoomPreview(anchor:)` / `setZoomPreview(target:)` / `zoomByPreview(factor:anchor:)` / `scheduleZoomPreviewCommit` / `commitZoomPreview`；⌘滚轮、触控板 magnify（移到最外层 ZStack，锚点 `startAnchor * viewport`）、缩放条 ± 按钮全部只走 `scaleEffect` 预览，停手 140–180ms 或手势结束一次性写回 `zoom/pan`；平移/打开画布前先提交；`ZoomReadout` 显示目标值。
+  5. **卡内布局**：块卡从 `.position`（子视图撑满整张画布，200 块每个都是 2400×1600）改 topLeading + `.offset`；`BlockCardView` / `RelationLayer` 改 Equatable / 预建 `blockIndex` 字典；`markdownBlocks(for:)` 加缓存；`commitDraft()` 移入 `isEditing` 变为 false 的分支。
+- 实验记录（均复测后保留有效项）：隔离平移层 pan 21.3fps（未裁切）；总览 `drawingGroup` pan 30.0fps；细节态无裁切 ≈10fps → 裁切后 ≈28.7fps；`cullMargin` 40 不够稳定 → 96、锚点阈值 48。另试过“总览固定按 60% 排版 + `scaleEffect(zoom/0.6)`”以消除缩放提交重排（hold maxGap 降到 54–113ms），但该方案下总览块点击选中失效（栅格布局尺寸大于外框，命中测试对不上），**已整体回滚**，保留当前直接按 `zoom` 排版版本。
+
+**代码审查发现表（按 §4.2 八项清单过 App 24 文件 + Core 关键路径）**
+
+| 文件 / 位置 | 问题 | 级别 | 处理 | 验证 |
+|---|---|---|---|---|
+| `MangoYCore/.../Agent/UrlGuard.swift` `looksInternal` | 可被非规范内网写法绕过：`127.1`、`2130706433`、`0x7f.0.0.1`、`0177.0.0.1`、`[::ffff:127.0.0.1]`、`[::ffff:7f00:1]`、`[::]`、`[fe80::1]` 被判外部地址，可能把请求外发给 DeepSeek | **P0** | 重写判定：去尾点；`::` / `0.0.0.0` 判内网；含冒号按 IPv6 处理、仅全球单播 `2`/`3` 开头放行（公网 `[2606:…]`/`[2001:…]` 不误伤）；IPv4 末段数字但不满足规范四段十进制一律判内网；规范四段仍走原网段表 | 先加红测试 `UrlGuardTests.testRejectsNonCanonicalInternalForms`（8 条内网形态全失败 + 2 条公网 IPv6）→ 修后转绿；349 cases 全绿 |
+| `mangoy/WorkspaceModel.swift` `undo()/redo()` | `try? store.undo/redo` 吞错仍 `finishHistoryStep()`（revision+1、清 `editingBlock`），失败时状态与存储分叉 | **P1** | 改 `do/catch`：失败写 `errorMessage` 并提前 return，不推进 revision | 编译 + 门禁 349 cases；行为路径人工核对 |
+| `MangoYCore/.../Service/CallLogStore.swift` `append` catch | release 也 `print` 系统错误与路径到 stderr | **P1** | `print` 包 `#if DEBUG` | 编译 warnings=0 |
+| `mangoy/InputParser.swift` 两处 `try! NSRegularExpression` | 静态正则常量，失败即 crash（字面量恒定，理论不可达） | P2 | 仅记录（常量字面量编译期可验证，改 `try?` 需为不可达分支设计降级） | — |
+| `WorkspaceModel.zoomBy/zoomIn/zoomOut` | 公开 API 现无调用方（按钮改走预览路径） | P2 | 仅记录，留 P6.3 清理或标注 | `grep` 确认 App 内无调用 |
+| `WorkspaceModel.setGraphQuery` | 每次按键同步 `refreshGraph(resetFit: true)`（snapshot+layout ≈53ms） | P2 | 仅记录（20 节点下 <60ms，未造成可感卡顿） | 实测 graph-snapshot/layout |
+| `ServiceSettingsPage` 1.5s 轮询 | `.task` 随视图消失取消 | P2 | 结论可接受，记录 | 代码核对 |
+| `WorkspaceModel.swift` / `GraphPane.swift` / `AgentSession.swift` 体积 | 单文件 2k+ 行，职责偏多 | P2 | 仅记录（本轮性能改动已把视口/裁切状态拆出 `CanvasViewportState`）；不搞大重构 | — |
+| Core 全仓 `try?` 约 110 处 | 多为可接受的可选读/恢复路径；已修 undo/redo 一处误吞 | P2 | 仅记录 | — |
+| `CanvasPane` 缩放条提示「双击块自动回到 100% 编辑」 | 与 `BlockCardView.onTapGesture(count:2)` 的 `guard model.canEdit`（zoom<0.6 返回）不一致：总览态双击块只选中不进入编辑，也不回 100%。文案来自旧提交 `de6fe17`，非 P6.2 引入 | P2 | 记录未改（行为变更留 P6.3 拍板：要么补「双击→100% 并聚焦」，要么改文案） | 真机双击总览态块确认 |
+
+**其余清单核对（无 P0/P1）**
+- 架构纪律：Core imports 仅 Foundation/CoreGraphics/CoreFoundation/Network/SQLite3/Security，无 SwiftUI/AppKit；画布写路径只经 `CanvasCommand`（Service / RAG 不写画布事件流）。
+- 并发/状态：`AgentSession.cancel()` 取消 task、`execute` defer 复位 `agentRunning`；`PerfProbe` 仅主线程标记；`CanvasViewportTransform` 观察源与 `cull` 阈值发布无环。
+- 隐私/安全：`LoopbackServer` 只 bind 127.0.0.1、Bearer token、64KB body 上限、超限 413；`PathGate` 解析 symlink；`AgentSession.debugLog` 仅 DEBUG；`NSEvent` monitor 成对移除。
+- 死代码/一致性：全仓无 TODO/FIXME/HACK；`README` / 注释与实现核对一致；`theme_guard.py` 通过（硬编码颜色 0、zoom 字号白名单 9 处、浅/深各 40 token 对比度达标）。
+- 测试缺口：补齐 URL 内网判定非规范形态一组用例（见上）；undo/redo 存储失败分支与 `CallLogStore` 日志属可测但成本高，列为 P6.3 可选补测。
+
+**复核**
+- 门禁：`./scripts/gate.sh` → step1 PASS 349 cases、step2 PASS warnings=0、`GATE GREEN`；`python3 scripts/theme_guard.py` → PASS。
+- 真机交互截图（`/tmp/mangoy-p61e-shots/p62-*.jpg`）：总览态选中块边框 + 右上 ⋯ 菜单叠加正常（无禁止图标）；细节态悬停手柄/菜单、双击进入编辑（TextEditor 正常）、拖拽块（选中环跟随）、滚动平移后视口内块完整无缺块。
+- 性能复测数据见上表（`/tmp/perf-final-*.log`）；最终代码未保留任何临时 profiling 开关（`bump`/`MANGOY_PERF_LIMIT`/`NO_REL`/`EDIT` 均已移除），仅保留 DEBUG 走查口子。
+
+**未做 / 遗留**
+- 缩放提交瞬间 200 块重排一次（175–195ms，<200ms 阈值；再压低需要“总览固定参考排版”，本轮实验因命中失效已回滚）。
+- P2 记录项均未动；缩放条提示与总览双击行为不一致待拍板；`MANGOY_THEME_SHOWCASE`（可选）与 §7.2 鼠标交互人工点验仍留；P6.3（快捷键 / 空态 / 本地指标埋点）未开始。

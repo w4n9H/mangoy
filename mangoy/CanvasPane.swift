@@ -6,7 +6,6 @@ import MangoYCore
 struct CanvasPane: View {
     @EnvironmentObject private var model: WorkspaceModel
     @State private var panBase: CGSize?
-    @State private var zoomBase: CGFloat?
     @State private var tagEditorOpen = false
     @State private var tagDraft = ""
     @State private var renamingTitle = false
@@ -91,11 +90,17 @@ struct CanvasPane: View {
                     }
                     .padding(12)
                 }
+                #if DEBUG
+                PerfFrameProbe()
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                #endif
             }
             .clipped()
             // `.clipped()` 只裁绘制、不裁命中测试：画布板是 2400×1600 的 Color.clear，
             // 不在这里把命中区收回视口，它会铺满整个窗口把左栏的点击全吃掉。
             .contentShape(Rectangle())
+            .simultaneousGesture(magnifyGesture)
             .onAppear {
                 model.viewport = proxy.size
                 paneFrame = proxy.frame(in: .global)
@@ -109,6 +114,7 @@ struct CanvasPane: View {
                 if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
                 keyMonitor = nil
                 scrollMonitor = nil
+                model.commitZoomPreview()
             }
             .onChange(of: proxy.size) { _, size in
                 model.viewport = size
@@ -132,7 +138,7 @@ struct CanvasPane: View {
         let width = canvas.size.width * model.zoom
         let height = canvas.size.height * model.zoom
 
-        return ZStack(alignment: .topLeading) {
+        let content = ZStack(alignment: .topLeading) {
             // 手势必须放在 ZStack **内部**的第一层：挂到 .background 上时它其实收不到
             // 画布空白处的点击（.background 的内容不参与命中测试，加 contentShape 也不够）。
             Color.clear
@@ -160,12 +166,22 @@ struct CanvasPane: View {
                 // 白底只是个色块：别让它参与命中测试，否则下面那层手势一个都收不到
                 .allowsHitTesting(false)
 
-            // 关系线在块下面：线压过卡片很难看
-            RelationLayer(canvasID: canvas.id)
-
-            ForEach(model.blocks) { block in
-                BlockCardView(block: block)
-            }
+            // 关系线在块下面：线压过卡片很难看；块与关系整体是一个 Equatable 子视图，
+            // 平移 / 光标等无关状态变化时整棵树原样复用（P6.2）
+            CanvasBoardLayer(
+                viewportState: model.viewportState,
+                model: model,
+                canvas: canvas,
+                blocks: model.blocks,
+                relations: model.relations(),
+                zoom: model.zoom,
+                selection: model.selection,
+                editingBlock: model.editingBlock,
+                canEdit: model.canEdit,
+                linkDrag: model.linkDrag,
+                selectedRelation: model.selectedRelation,
+                viewport: model.viewport
+            )
 
             if let rect = marquee {
                 Rectangle()
@@ -178,8 +194,9 @@ struct CanvasPane: View {
         }
         .frame(width: width, height: height, alignment: .topLeading)
         .coordinateSpace(name: "board")
-        .offset(model.pan)
-        .simultaneousGesture(magnifyGesture)
+
+        // P6.2：平移 / 交互缩放只驱动这一层（不经过 CanvasPane 的 body）
+        return CanvasViewportTransform(state: model.viewportState, content: content)
     }
 
     /// 空白处拖 = 框选；按住空格拖 = 平移（P1 §7.2）。
@@ -187,7 +204,10 @@ struct CanvasPane: View {
         DragGesture(minimumDistance: 3, coordinateSpace: .named("board"))
             .onChanged { value in
                 if spaceHeld {
-                    if panBase == nil { panBase = model.pan }
+                    if panBase == nil {
+                        if model.isZoomPreviewing { model.commitZoomPreview() }
+                        panBase = model.pan
+                    }
                     guard let base = panBase else { return }
                     model.pan = CGSize(
                         width: base.width + value.translation.width,
@@ -261,8 +281,11 @@ struct CanvasPane: View {
                 let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 8
                 let local = CGPoint(x: flipped.x - paneFrame.minX, y: flipped.y - paneFrame.minY)
                 if event.modifierFlags.contains(.command) {
-                    model.zoomBy(factor: 1 + event.scrollingDeltaY * scale / 900, anchor: local)
+                    model.zoomByPreview(factor: 1 + event.scrollingDeltaY * scale / 900, anchor: local)
+                    model.scheduleZoomPreviewCommit()
                 } else {
+                    // 交互缩放预览还没提交时开始平移：先提交，避免提交公式把平移写回旧值
+                    if model.isZoomPreviewing { model.commitZoomPreview() }
                     model.pan = CGSize(
                         width: model.pan.width + event.scrollingDeltaX * scale,
                         height: model.pan.height + event.scrollingDeltaY * scale
@@ -273,14 +296,17 @@ struct CanvasPane: View {
         }
     }
 
+    /// P6.2：捏合期间只走显示层缩放预览（不重排 200 块），松手才提交 model.zoom。
+    /// 锚点是视口坐标里的捏合起点（手势挂在视口大小的最外层 ZStack 上）。
     private var magnifyGesture: some Gesture {
         MagnifyGesture()
             .onChanged { value in
-                if zoomBase == nil { zoomBase = model.zoom }
-                guard let base = zoomBase else { return }
-                model.zoom = min(4, max(0.25, base * value.magnification))
+                let size = model.viewport
+                let anchor = CGPoint(x: value.startAnchor.x * size.width, y: value.startAnchor.y * size.height)
+                if !model.isZoomPreviewing { model.beginZoomPreview(anchor: anchor) }
+                model.setZoomPreview(target: model.zoomPreviewBaseValue * value.magnification)
             }
-            .onEnded { _ in zoomBase = nil }
+            .onEnded { _ in model.commitZoomPreview() }
     }
 
     // MARK: - 关系标签选择
@@ -491,7 +517,10 @@ struct CanvasPane: View {
 
     private var zoomBar: some View {
         HStack(spacing: 8) {
-            Button { model.zoomOut() } label: {
+            Button {
+                model.zoomByPreview(factor: 1 / 1.25, anchor: nil)
+                model.scheduleZoomPreviewCommit(after: 140)
+            } label: {
                 Image(systemName: "minus.magnifyingglass")
                     .font(MangoType.ui)
                     .foregroundStyle(MangoTheme.textSecondary)
@@ -499,11 +528,12 @@ struct CanvasPane: View {
             }
             .buttonStyle(.plain)
             .help("缩小")
-            Text("\(Int((model.zoom * 100).rounded()))%")
-                .font(MangoType.mono(12))
-                .foregroundStyle(MangoTheme.textPrimary)
+            ZoomReadout(viewportState: model.viewportState, zoom: model.zoom, font: MangoType.mono(12))
                 .frame(width: 42)
-            Button { model.zoomIn() } label: {
+            Button {
+                model.zoomByPreview(factor: 1.25, anchor: nil)
+                model.scheduleZoomPreviewCommit(after: 140)
+            } label: {
                 Image(systemName: "plus.magnifyingglass")
                     .font(MangoType.ui)
                     .foregroundStyle(MangoTheme.textSecondary)
@@ -561,4 +591,237 @@ struct CanvasPane: View {
         .allowsHitTesting(false)
     }
 
+}
+
+/// P6.2 性能：块 + 关系层整体作为 Equatable 子视图。父视图（CanvasPane / 平移层）
+/// 重算时只要这些输入没变，SwiftUI 直接复用上一次的视图树，不再逐块比较与布局。
+private struct CanvasBoardContent: View, Equatable {
+    let model: WorkspaceModel
+    let canvas: CanvasModel
+    let blocks: [Block]
+    let relations: [Relation]
+    let zoom: CGFloat
+    let selection: Set<BlockID>
+    let editingBlock: BlockID?
+    let canEdit: Bool
+    let linkDrag: LinkDrag?
+    let selectedRelation: RelationID?
+    let showsMenu: Bool
+
+    static func == (lhs: CanvasBoardContent, rhs: CanvasBoardContent) -> Bool {
+        lhs.canvas == rhs.canvas
+            && lhs.blocks == rhs.blocks
+            && lhs.relations == rhs.relations
+            && lhs.zoom == rhs.zoom
+            && lhs.selection == rhs.selection
+            && lhs.editingBlock == rhs.editingBlock
+            && lhs.canEdit == rhs.canEdit
+            && lhs.linkDrag == rhs.linkDrag
+            && lhs.selectedRelation == rhs.selectedRelation
+            && lhs.showsMenu == rhs.showsMenu
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            RelationLayer(
+                model: model,
+                blocks: blocks,
+                relations: relations,
+                zoom: zoom,
+                selectedRelation: selectedRelation,
+                linkDrag: linkDrag
+            )
+            ForEach(blocks) { block in
+                BlockCardView(
+                    model: model,
+                    block: block,
+                    zoom: zoom,
+                    isSelected: selection.contains(block.id),
+                    isEditing: editingBlock == block.id && canEdit,
+                    canvasSize: canvas.size,
+                    isLinkSource: linkDrag?.from == block.id,
+                    groupChildCount: block.kind == .group ? model.children(of: block.id).count : 0,
+                    showsMenu: showsMenu
+                )
+                .equatable()
+            }
+        }
+        // 块改用 .offset 摆放后 ZStack 不再被子视图撑满：显式钉成画布大小，
+        // 关系层坐标与 drawingGroup 的栅格范围都以它为界。
+        .frame(
+            width: canvas.size.width * zoom,
+            height: canvas.size.height * zoom,
+            alignment: .topLeading
+        )
+    }
+}
+
+/// P6.2 性能：画布块层的显示策略。
+/// - 总览态（zoom < 60%，块只读"预览态"）：整层 `.drawingGroup()` 缓存成一张栅格，
+///   平移 / 缩放只变换图层，不重排 200 块；栅格最大 60% 棋盘尺寸（~1440×960pt @2x）。
+/// - 细节态（zoom ≥ 60%）：按视口裁切，只实例化视口 + 80pt 缓冲内的块（100% 时约 40 块）；
+///   编辑态不会进 drawingGroup（TextEditor 是 NSView，光栅化会画坏）。
+private struct CanvasBoardLayer: View {
+    let viewportState: CanvasViewportState
+    let model: WorkspaceModel
+    let canvas: CanvasModel
+    let blocks: [Block]
+    let relations: [Relation]
+    let zoom: CGFloat
+    let selection: Set<BlockID>
+    let editingBlock: BlockID?
+    let canEdit: Bool
+    let linkDrag: LinkDrag?
+    let selectedRelation: RelationID?
+    let viewport: CGSize
+
+    /// 与 `WorkspaceModel.canEdit` 的只读预览阈值一致（zoom < 0.6 = 预览态）
+    static let overviewZoom: CGFloat = 0.6
+
+    var body: some View {
+        if zoom < Self.overviewZoom {
+            ZStack(alignment: .topLeading) {
+                CanvasBoardContent(
+                    model: model,
+                    canvas: canvas,
+                    blocks: blocks,
+                    relations: relations,
+                    zoom: zoom,
+                    selection: selection,
+                    editingBlock: editingBlock,
+                    canEdit: canEdit,
+                    linkDrag: linkDrag,
+                    selectedRelation: selectedRelation,
+                    showsMenu: false
+                )
+                .equatable()
+                .drawingGroup()
+                // 原生 Menu 不能进 Metal 栅格：选中块的菜单单独叠在栅格上面
+                ForEach(blocks.filter { selection.contains($0.id) && $0.kind != .group }) { block in
+                    BlockMenuOverlay(model: model, block: block, zoom: zoom)
+                        .offset(
+                            x: (block.frame.x + block.frame.width - 22) * zoom,
+                            y: block.frame.y * zoom + 4 * zoom
+                        )
+                }
+            }
+        } else {
+            CulledBoardLayer(
+                cull: viewportState.cull,
+                model: model,
+                canvas: canvas,
+                blocks: blocks,
+                relations: relations,
+                zoom: zoom,
+                selection: selection,
+                editingBlock: editingBlock,
+                canEdit: canEdit,
+                linkDrag: linkDrag,
+                selectedRelation: selectedRelation,
+                viewport: viewport
+            )
+        }
+    }
+}
+
+/// 细节态：观察 pan 做视口裁切（只观察轻量的 cull 状态：平移每帧只走变换层，
+/// 累计移动超过半个缓冲（48pt）才重算可见子集）
+private struct CulledBoardLayer: View {
+    @ObservedObject var cull: CanvasCullState
+    let model: WorkspaceModel
+    let canvas: CanvasModel
+    let blocks: [Block]
+    let relations: [Relation]
+    let zoom: CGFloat
+    let selection: Set<BlockID>
+    let editingBlock: BlockID?
+    let canEdit: Bool
+    let linkDrag: LinkDrag?
+    let selectedRelation: RelationID?
+    let viewport: CGSize
+
+    /// 视口外缓冲（画布 pt）：块在视口外这么远之内仍保持实例化，进出视口不闪
+    private static let cullMargin: CGFloat = 96
+
+    var body: some View {
+        let visible = visibleBlocks()
+        let visibleIDs = Set(visible.map(\.id))
+        // 关系只画两端都可见的：跨屏远处的关系线/标签不参与布局
+        let visibleRelations = relations.filter {
+            visibleIDs.contains($0.from) && visibleIDs.contains($0.to)
+        }
+        CanvasBoardContent(
+            model: model,
+            canvas: canvas,
+            blocks: visible,
+            relations: visibleRelations,
+            zoom: zoom,
+            selection: selection,
+            editingBlock: editingBlock,
+            canEdit: canEdit,
+            linkDrag: linkDrag,
+            selectedRelation: selectedRelation,
+            showsMenu: true
+        )
+        .equatable()
+    }
+
+    private func visibleBlocks() -> [Block] {
+        guard zoom > 0, viewport.width > 0, viewport.height > 0 else { return blocks }
+        // 裁切用的是"上次裁切锚点"，真实 pan 可能在 ±48pt 内偏移；缓冲 96pt 保证覆盖
+        let pan = cull.anchor
+        // 交互缩放预览时显示层被 scaleEffect 缩放：缩小时视口在基础坐标里变大，
+        // 裁切范围要按同一个变换反推，否则预览缩小时视口边缘的块会缺一块。
+        let scale = cull.liveScale
+        let boardWidth = canvas.size.width * zoom
+        let boardHeight = canvas.size.height * zoom
+        let anchor = cull.liveAnchor
+        let anchorPt = CGPoint(x: anchor.x * boardWidth, y: anchor.y * boardHeight)
+        let safeScale = scale > 0.01 ? scale : 1
+        let visibleX = anchorPt.x + (-pan.width - anchorPt.x) / safeScale
+        let visibleY = anchorPt.y + (-pan.height - anchorPt.y) / safeScale
+        let canvasWidth = viewport.width / safeScale / zoom
+        let canvasHeight = viewport.height / safeScale / zoom
+        let margin = Self.cullMargin
+        let rect = CGRect(
+            x: visibleX / zoom - margin,
+            y: visibleY / zoom - margin,
+            width: canvasWidth + margin * 2,
+            height: canvasHeight + margin * 2
+        )
+        return blocks.filter { block in
+            rect.intersects(CGRect(
+                x: block.frame.x,
+                y: block.frame.y,
+                width: block.frame.width,
+                height: block.frame.height
+            ))
+        }
+    }
+}
+
+/// P6.2 性能：只观察视口变换的轻量层。平移 / 交互缩放时只有这一层重算：
+/// 内容按（已提交的）zoom 布局，显示层只做 scaleEffect + offset，不重排 200 块。
+private struct CanvasViewportTransform<Content: View>: View {
+    @ObservedObject var state: CanvasViewportState
+    let content: Content
+
+    var body: some View {
+        content
+            .scaleEffect(state.liveZoomScale, anchor: state.liveZoomAnchor)
+            .offset(state.pan)
+    }
+}
+
+/// 缩放百分比读数：交互缩放预览时显示目标百分比（不等提交 zoom 才更新）
+private struct ZoomReadout: View {
+    @ObservedObject var viewportState: CanvasViewportState
+    let zoom: CGFloat
+    let font: Font
+
+    var body: some View {
+        Text("\(Int(((viewportState.liveZoomTarget ?? zoom) * 100).rounded()))%")
+            .font(font)
+            .foregroundStyle(MangoTheme.textPrimary)
+    }
 }

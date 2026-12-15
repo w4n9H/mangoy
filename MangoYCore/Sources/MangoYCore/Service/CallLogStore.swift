@@ -57,7 +57,10 @@ public actor CallLogStore {
             }
             try trimIfNeeded()
         } catch {
+            #if DEBUG
+            // 只在调试构建打日志：正式构建不往 stderr 写文件路径/系统错误
             print("[CallLogStore] 写入调用记录失败：\(error)")
+            #endif
         }
     }
 

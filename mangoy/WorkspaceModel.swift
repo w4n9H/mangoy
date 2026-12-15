@@ -7,6 +7,33 @@ import MangoYCore
 typealias CanvasModel = MangoYCore.Canvas
 
 /// UI 侧的聚合状态。**块的位置/尺寸/文本一律只存在 CanvasStore 里**（P0/D6）——
+/// P6.2 性能：画布视口变换状态单独成轻量 ObservableObject。
+/// `model.pan` / 预览缩放仍是统一读写口，但改动它只让应用变换的那一层重算——
+/// 不触发观察 WorkspaceModel 的整棵树（200 块画布上，每次平移都重算 CanvasPane /
+/// RootView 会把帧率压到 ~10fps）。
+@MainActor
+final class CanvasViewportState: ObservableObject {
+    @Published var pan: CGSize = .zero
+    /// 交互缩放预览：内容仍按 model.zoom 布局，只有显示层被 scaleEffect（手势结束才提交 zoom）
+    @Published var liveZoomScale: CGFloat = 1
+    @Published var liveZoomAnchor: UnitPoint = .center
+    /// 预览中的目标缩放（缩放百分比标签用）
+    @Published var liveZoomTarget: CGFloat?
+    /// 细节态视口裁切的观察对象：只在平移累计超过阈值 / 交互缩放变化时发布，
+    /// 让裁切层不必跟着每一帧平移重算（平移的每一帧只走显示层变换）
+    let cull = CanvasCullState()
+}
+
+/// 见 `CanvasViewportState.cull`
+@MainActor
+final class CanvasCullState: ObservableObject {
+    /// 上次裁切时用的 pan（与真实 pan 偏差超过阈值才更新）
+    @Published var anchor: CGSize = .zero
+    @Published var liveScale: CGFloat = 1
+    @Published var liveAnchor: UnitPoint = .center
+}
+
+/// UI 侧的聚合状态。**块的位置/尺寸/文本一律只存在 CanvasStore 里**（P0/D6）——
 /// 这里只放"界面态"：选中、缩放、视口偏移、正在编辑谁。
 @MainActor
 final class WorkspaceModel: ObservableObject {
@@ -18,7 +45,18 @@ final class WorkspaceModel: ObservableObject {
     @Published var selection: Set<BlockID> = []
     @Published var editingBlock: BlockID?
     @Published var zoom: CGFloat = 1
-    @Published var pan: CGSize = .zero
+    let viewportState = CanvasViewportState()
+    var pan: CGSize {
+        get { viewportState.pan }
+        set {
+            viewportState.pan = newValue
+            // 细节态裁切层只在累计平移超过半个缓冲（96/2）时才重算，其余帧只走变换
+            let anchor = viewportState.cull.anchor
+            if abs(newValue.width - anchor.width) > 48 || abs(newValue.height - anchor.height) > 48 {
+                viewportState.cull.anchor = newValue
+            }
+        }
+    }
     @Published var errorMessage: String?
     /// 右栏（检查器 / Agent 位）可整个向右收起——画布是重点，侧栏该让路
     @Published var inspectorVisible = true
@@ -91,6 +129,17 @@ final class WorkspaceModel: ObservableObject {
     @Published var graphNeedsInitialFit = true
     /// 左栏标签段筛选（纯 UI 态，不写事件）
     @Published var libraryTag: TagID?
+
+    /// P6.2：块正文 Markdown 解析缓存（纯派生值，不进 @Published——避免渲染时反复解析 200 块）
+    private var markdownCache: [BlockID: (text: String, blocks: [MarkdownBlock])] = [:]
+    func markdownBlocks(for block: Block) -> [MarkdownBlock] {
+        if let hit = markdownCache[block.id], hit.text == block.text {
+            return hit.blocks
+        }
+        let parsed = MarkdownParser.parse(block.text)
+        markdownCache[block.id] = (block.text, parsed)
+        return parsed
+    }
     init(store: CanvasStore = CanvasStore()) {
         self.store = store
         let rag = RAGSettingsModel()
@@ -118,7 +167,12 @@ final class WorkspaceModel: ObservableObject {
         }
         self.persistenceWarning = store.lastPersistenceError
         // P4 §4.1：启动即对齐索引（版本不符自动重建；坏了只记状态，进搜索面再提示）
+        #if DEBUG
+        self.searchStatus = PerfProbe.time("prepare-search") { store.prepareSearch() }
+        PerfProbe.mark("model-init-done")
+        #else
         self.searchStatus = store.prepareSearch()
+        #endif
     }
 
     // MARK: - 读
@@ -133,6 +187,7 @@ final class WorkspaceModel: ObservableObject {
     /// 连续缩放（按比例，不是按档）。`anchor` 是视口坐标里的锚点：
     /// 鼠标指着的那个画布内容点缩放前后不动，否则 ⌘滚轮会像"甩"画面。
     func zoomBy(factor: CGFloat, anchor: CGPoint? = nil) {
+        commitZoomPreview()
         guard zoom > 0, factor > 0 else { return }
         let target = min(4, max(0.25, zoom * factor))
         guard target != zoom else { return }
@@ -165,8 +220,96 @@ final class WorkspaceModel: ObservableObject {
         )
     }
 
+    // MARK: - P6.2 交互缩放预览
+
+    /// 手势期间只改显示层 `scaleEffect`（200 块不重排），手势结束再一次性提交 zoom + pan。
+    /// 底层内容始终按 `zoom`（手势起点）布局，显示缩放 = 目标 / 基础。
+    private var zoomPreviewBase: CGFloat?
+    private var zoomPreviewAnchorViewport: CGPoint = .zero
+    private var zoomPreviewCanvasPoint: CGPoint = .zero
+    private var zoomPreviewTarget: CGFloat = 1
+    private var zoomCommitTask: Task<Void, Never>?
+
+    var isZoomPreviewing: Bool { zoomPreviewBase != nil }
+    /// 本次预览的基础缩放（未开始预览时就是当前 zoom）
+    var zoomPreviewBaseValue: CGFloat { zoomPreviewBase ?? zoom }
+
+    /// 开始一次连续缩放（⌘滚轮 / 捏合）。`anchor` 是视口坐标锚点，nil = 视口中心。
+    func beginZoomPreview(anchor: CGPoint?) {
+        guard zoomPreviewBase == nil, zoom > 0 else { return }
+        let base = zoom
+        let point = anchor ?? CGPoint(x: viewport.width / 2, y: viewport.height / 2)
+        let canvasPoint = CGPoint(
+            x: (point.x - pan.width) / base,
+            y: (point.y - pan.height) / base
+        )
+        zoomPreviewBase = base
+        zoomPreviewAnchorViewport = point
+        zoomPreviewCanvasPoint = canvasPoint
+        zoomPreviewTarget = base
+        if let canvas, canvas.size.width > 0, canvas.size.height > 0 {
+            let anchor = UnitPoint(
+                x: canvasPoint.x / canvas.size.width,
+                y: canvasPoint.y / canvas.size.height
+            )
+            viewportState.liveZoomAnchor = anchor
+            viewportState.cull.liveAnchor = anchor
+        }
+        viewportState.liveZoomScale = 1
+        viewportState.liveZoomTarget = base
+    }
+
+    /// 设置本次预览的目标缩放（绝对值，画布 zoom 单位）
+    func setZoomPreview(target: CGFloat) {
+        guard let base = zoomPreviewBase, base > 0 else { return }
+        let clamped = min(4, max(0.25, target))
+        zoomPreviewTarget = clamped
+        viewportState.liveZoomTarget = clamped
+        viewportState.liveZoomScale = clamped / base
+        viewportState.cull.liveScale = clamped / base
+    }
+
+    /// 递增缩放（⌘滚轮每格）：首次调用自动开始预览
+    func zoomByPreview(factor: CGFloat, anchor: CGPoint?) {
+        guard factor > 0 else { return }
+        if zoomPreviewBase == nil { beginZoomPreview(anchor: anchor) }
+        setZoomPreview(target: zoomPreviewTarget * factor)
+    }
+
+    /// 滚轮等连续事件停下来后再提交（约 180ms 无新事件）
+    func scheduleZoomPreviewCommit(after milliseconds: Int = 180) {
+        zoomCommitTask?.cancel()
+        zoomCommitTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(milliseconds))
+            guard !Task.isCancelled else { return }
+            self?.commitZoomPreview()
+        }
+    }
+
+    /// 提交预览：一次性写回 zoom + pan（锚点处内容不动），清掉显示层变换
+    func commitZoomPreview() {
+        zoomCommitTask?.cancel()
+        zoomCommitTask = nil
+        guard zoomPreviewBase != nil else { return }
+        let target = zoomPreviewTarget
+        zoomPreviewBase = nil
+        viewportState.liveZoomTarget = nil
+        if target != zoom {
+            pan = CGSize(
+                width: zoomPreviewAnchorViewport.x - zoomPreviewCanvasPoint.x * target,
+                height: zoomPreviewAnchorViewport.y - zoomPreviewCanvasPoint.y * target
+            )
+            zoom = target
+        }
+        viewportState.liveZoomScale = 1
+        viewportState.liveZoomAnchor = .center
+        viewportState.cull.liveScale = 1
+        viewportState.cull.liveAnchor = .center
+    }
+
     /// 100% 且对准内容——否则 ⌘1 后落在画布左上角的空白区，像内容丢了
     func zoomReset() {
+        commitZoomPreview()
         zoom = 1
         centerContent()
     }
@@ -198,6 +341,7 @@ final class WorkspaceModel: ObservableObject {
     func fit() { fitToViewport(viewport) }
 
     func fitToViewport(_ viewport: CGSize) {
+        commitZoomPreview()
         guard let canvas, viewport.width > 0, viewport.height > 0 else { return }
 
         // 按**内容范围**适应，不是按整张 2400×1600 适应 —— 后者会把四个块塞进 41% 的缩略图。
@@ -436,8 +580,18 @@ final class WorkspaceModel: ObservableObject {
             return
         }
         let scope = currentSearchScope
+        #if DEBUG
+        let measured = PerfProbe.time("search", "len=\(keyword.count)") { () -> ([BlockHit], Int) in
+            let hits = store.search(keyword, scope: scope, limit: 50)
+            let total = store.searchCount(keyword, scope: scope)
+            return (hits, total)
+        }
+        searchHits = measured.0
+        searchTotal = measured.1
+        #else
         searchHits = store.search(keyword, scope: scope, limit: 50)
         searchTotal = store.searchCount(keyword, scope: scope)
+        #endif
         if resetCursor { searchCursor = 0 }
         searchCursor = searchHits.isEmpty ? 0 : min(searchCursor, searchHits.count - 1)
     }
@@ -596,11 +750,23 @@ final class WorkspaceModel: ObservableObject {
 
     /// 重算快照 + 布局。`resetFit`：过滤范围/重新排布后让视口重新适应一次。
     func refreshGraph(resetFit: Bool = false) {
+        #if DEBUG
+        let snapshot = PerfProbe.time("graph-snapshot") {
+            CanvasGraph.snapshot(store: store, scope: currentGraphScope)
+        }
+        #else
         let snapshot = CanvasGraph.snapshot(store: store, scope: currentGraphScope)
+        #endif
         graphSnapshot = snapshot
         let known = Set(store.canvases(includingArchived: true).map(\.id))
         graphPinned = graphPinned.filter { known.contains($0.key) }
+        #if DEBUG
+        graphPositions = PerfProbe.time("graph-layout", "nodes=\(snapshot.nodes.count) edges=\(snapshot.edges.count)") {
+            CanvasGraph.layout(snapshot, pinned: graphPinned)
+        }
+        #else
         graphPositions = CanvasGraph.layout(snapshot, pinned: graphPinned)
+        #endif
         let visible = Set(snapshot.nodes.map(\.canvas))
         if let selected = graphSelected, !visible.contains(selected) {
             graphSelected = nil
@@ -980,13 +1146,23 @@ final class WorkspaceModel: ObservableObject {
 
     func undo() {
         guard let canvas, !agentRunning else { return }
-        _ = try? store.undo(canvas.id)
+        do {
+            _ = try store.undo(canvas.id)
+        } catch {
+            errorMessage = "\(error)"
+            return
+        }
         finishHistoryStep()
     }
 
     func redo() {
         guard let canvas, !agentRunning else { return }
-        _ = try? store.redo(canvas.id)
+        do {
+            _ = try store.redo(canvas.id)
+        } catch {
+            errorMessage = "\(error)"
+            return
+        }
         finishHistoryStep()
     }
 
@@ -1115,7 +1291,7 @@ final class WorkspaceModel: ObservableObject {
     }
 }
 
-struct LinkDrag {
+struct LinkDrag: Equatable {
     let from: BlockID
     var point: CGPoint?
 }

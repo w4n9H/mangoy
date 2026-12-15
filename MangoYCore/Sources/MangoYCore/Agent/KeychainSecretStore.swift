@@ -20,6 +20,11 @@ public final class KeychainSecretStore: SecretStore {
     public init() {}
 
     public func secret(for key: String) -> String? {
+        #if DEBUG
+        // P6.2：性能走查跑（MANGOY_PERF_LOG）不碰真实钥匙串——每次重建调试包的签名变化
+        // 都会弹一次授权框，把启动和帧率测量全卡住；也让走查不读取用户真实 key。
+        if ProcessInfo.processInfo.environment["MANGOY_PERF_LOG"] != nil { return nil }
+        #endif
         lock.lock(); defer { lock.unlock() }
         loadIfNeeded()
         return cache?[key]

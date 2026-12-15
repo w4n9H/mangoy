@@ -20,7 +20,16 @@ struct GraphPane: View {
         VStack(spacing: 0) {
             filterBar
             MangoDivider()
+            #if DEBUG
             graphArea
+                .overlay(alignment: .topLeading) {
+                    PerfFrameProbe()
+                        .frame(width: 1, height: 1)
+                        .allowsHitTesting(false)
+                }
+            #else
+            graphArea
+            #endif
         }
         .background(MangoTheme.canvasPaper)
         .onDeleteCommand { model.deleteGraphSelection() }

@@ -110,6 +110,32 @@ final class UrlGuardTests: XCTestCase {
         }
     }
 
+    /// P6.2 审查补测：非规范写法不能绕过"内网地址不外发"——
+    /// 简写 IPv4、十进制/十六进制/八进制整数、IPv4 映射 IPv6、链路本地 IPv6 都要拒。
+    func testRejectsNonCanonicalInternalForms() {
+        let raws = [
+            "http://127.1/",
+            "http://2130706433/",
+            "http://0x7f.0.0.1/",
+            "http://0177.0.0.1/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://[::ffff:7f00:1]/",
+            "http://[::]/",
+            "http://[fe80::1]/",
+        ]
+        for raw in raws {
+            XCTAssertThrowsError(try UrlGuard.validate(raw), raw) { error in
+                guard case UrlGuardError.internalHost = error else {
+                    return XCTFail("\(raw) 应判 internalHost，实际 \(error)")
+                }
+            }
+        }
+        // 公网 IPv6 不要误伤
+        for raw in ["https://[2606:4700:4700::1111]/", "https://[2001:4860:4860::8888]/"] {
+            XCTAssertNoThrow(try UrlGuard.validate(raw), raw)
+        }
+    }
+
     /// 边界值：172.15/172.32 是公网段，别一起拒了（多拒一条 = 用户粘个正常链接也报错）。
     func testPublicAddressesNearTheBoundariesAreAccepted() {
         for host in ["172.15.0.1", "172.32.0.1", "8.8.8.8", "1.1.1.1", "192.169.0.1", "100.63.0.1"] {

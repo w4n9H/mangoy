@@ -4,10 +4,21 @@ import MangoYCore
 
 /// 单个内容块。**位置与尺寸由 block.frame 决定，拖动只是预览**——
 /// 松手时才走 setFrames 命令（一次拖多个块 = 一个 ChangeSet = 一步撤销）。
-struct BlockCardView: View {
-    @EnvironmentObject private var model: WorkspaceModel
-    @Environment(\.colorScheme) private var colorScheme
+struct BlockCardView: View, Equatable {
+    /// P6.2：模型以普通引用传入（不观察 @Published），动态值全部由父视图显式传 props，
+    /// 再配 `.equatable()`——平移 / 无关状态变化时 200 个块跳过 body。
+    let model: WorkspaceModel
     let block: Block
+    let zoom: CGFloat
+    let isSelected: Bool
+    let isEditing: Bool
+    let canvasSize: Size
+    let isLinkSource: Bool
+    let groupChildCount: Int
+    /// 总览态（drawingGroup 栅格化）下卡片内的原生 Menu 画不出来（AppKit 控件不能进 Metal 栅格），
+    /// 由外层把选中块的菜单单独叠在栅格之上；卡片内只在细节态渲染菜单。
+    let showsMenu: Bool
+    @Environment(\.colorScheme) private var colorScheme
 
     @GestureState private var dragOffset: CGSize = .zero
     @State private var resizePreview: Frame?
@@ -23,11 +34,18 @@ struct BlockCardView: View {
     /// 外观弹层（原右栏检查器的一段，P2a UI 改版收进块菜单）
     @State private var showAppearance = false
 
-    private var zoom: CGFloat { model.zoom }
-    private var isSelected: Bool { model.selection.contains(block.id) }
-    private var isEditing: Bool { model.editingBlock == block.id && model.canEdit }
     private var displayFrame: Frame { resizePreview ?? block.frame }
-    private var canvasSize: Size { model.canvas?.size ?? Size(CanvasDefaults.size) }
+
+    static func == (lhs: BlockCardView, rhs: BlockCardView) -> Bool {
+        lhs.block == rhs.block
+            && lhs.zoom == rhs.zoom
+            && lhs.isSelected == rhs.isSelected
+            && lhs.isEditing == rhs.isEditing
+            && lhs.canvasSize == rhs.canvasSize
+            && lhs.isLinkSource == rhs.isLinkSource
+            && lhs.groupChildCount == rhs.groupChildCount
+            && lhs.showsMenu == rhs.showsMenu
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -50,13 +68,12 @@ struct BlockCardView: View {
             .overlay { if isGroup { border } }
             .overlay(alignment: .topLeading) { handles }
             .overlay(alignment: .topTrailing) {
-                if hovering || isSelected, !isEditing, !isGroup {
+                if showsMenu, hovering || isSelected, !isEditing, !isGroup {
                     moreMenu.padding(.top, 4 * zoom).padding(.trailing, 4 * zoom)
                 }
             }
             .overlay(alignment: .trailing) { connectHandle }
             .overlay(alignment: .bottomTrailing) { hoverResizeHandle }
-            .offset(x: dragOffset.width, y: dragOffset.height)
             .gesture(moveGesture)
             .onTapGesture(count: 2) {
                 model.selection = [block.id]
@@ -68,9 +85,6 @@ struct BlockCardView: View {
             .onTapGesture {
                 let extend = NSEvent.modifierFlags.contains(.shift)
                 model.select(block.id, extend: extend)
-            }
-            .onChange(of: model.editingBlock) { _, current in
-                if current != block.id { commitDraft() }
             }
             .onExitCommand { model.editingBlock = nil }
             // 新建块是"出生即编辑"（addBlock 同时置 editingBlock），`onChange(of: isEditing)` 不会触发，
@@ -93,17 +107,19 @@ struct BlockCardView: View {
             }
             .onChange(of: isEditing) { _, editing in
                 if !editing {
+                    commitDraft()
                     scheduleFit()
                 } else {
                     // 等这一帧把 TextEditor 挂上再聚焦（同一 runloop 里它还不在视图树里，设了也白设）
                     DispatchQueue.main.async { editingFocused = true }
                 }
             }
-            // ⚠️ `.position` 必须留在**最后**：它返回的视图会撑满父容器，手势挂在它后面时
-            // 命中区就是整张画布 —— 点空白等于点这个块，画布自己的"双击加块"永远收不到事件。
-            .position(
-                x: (displayFrame.x + displayFrame.width / 2) * zoom,
-                y: (displayFrame.y + shownHeight / 2) * zoom
+            // P6.2：以前用 `.position`（返回的视图撑满父容器，每张卡在布局里都是整张画布大小），
+            // 200 块时一次重排要摆 200 个 2400×1600 的子视图。改成 topLeading 摆放 + `.offset`：
+            // 布局尺寸就是卡片自身，平移/裁切后的子集重排便宜一半以上；命中区也只覆盖卡片。
+            .offset(
+                x: displayFrame.x * zoom + dragOffset.width,
+                y: displayFrame.y * zoom + dragOffset.height
             )
     }
 
@@ -154,7 +170,7 @@ struct BlockCardView: View {
     private var connectHandle: some View {
         if hovering && !isEditing && block.kind != .group {
             Circle()
-                .fill(model.linkDrag?.from == block.id ? MangoTheme.accent : MangoTheme.textMuted.opacity(0.55))
+                .fill(isLinkSource ? MangoTheme.accent : MangoTheme.textMuted.opacity(0.55))
                 .frame(width: 9, height: 9)
                 // 28×28 命中区（P6 §3.5 B）：视觉圆点仍是 9pt，贴着右边缘，便于抓取
                 .frame(width: 28, height: 28, alignment: .trailing)
@@ -253,7 +269,7 @@ struct BlockCardView: View {
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            MarkdownBlocksView(blocks: parse(block.text), style: block.style, zoom: zoom)
+            MarkdownBlocksView(blocks: model.markdownBlocks(for: block), style: block.style, zoom: zoom)
         }
     }
 
@@ -270,7 +286,7 @@ struct BlockCardView: View {
             HStack(spacing: 4) {
                 Image(systemName: "square.on.square.dashed")
                     .font(.system(size: 10 * zoom))
-                Text("分组 · \(model.children(of: block.id).count) 块")
+                Text("分组 · \(groupChildCount) 块")
                     .font(.system(size: 11 * zoom))
             }
             .foregroundStyle(.secondary)
@@ -473,6 +489,58 @@ struct BlockCardView: View {
         }
         model.commitText(draft, for: block.id)
         self.draft = nil
+    }
+}
+
+/// 总览态选中块的菜单：`Menu` 是 AppKit 控件，不能进 `drawingGroup()` 栅格，
+/// 所以放在栅格外单独叠一层（只对选中块显示；悬停上的 ⋯ 在总览态不显示）。
+struct BlockMenuOverlay: View {
+    let model: WorkspaceModel
+    let block: Block
+    let zoom: CGFloat
+
+    @State private var showAppearance = false
+
+    var body: some View {
+        Menu {
+            Button("查看来源…") {}
+                .disabled(true)
+                .help("P2 开放：块会带上 Agent 抓取的来源")
+            Divider()
+            Button("外观…") {
+                model.selection = [block.id]
+                showAppearance = true
+            }
+            Divider()
+            Button("前移一层") {
+                model.selection = [block.id]
+                model.bringForward()
+            }
+            Button("后移一层") {
+                model.selection = [block.id]
+                model.sendBackward()
+            }
+            Button("移到未分组") {
+                model.apply(.setGroup(blocks: [block.id], group: nil))
+            }
+            .disabled(block.groupID == nil)
+            Button("删除块", role: .destructive) {
+                model.selection = [block.id]
+                model.deleteSelection()
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 10 * zoom))
+                .foregroundStyle(.secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .frame(width: 18 * zoom)
+        .fixedSize()
+        .popover(isPresented: $showAppearance, arrowEdge: .bottom) {
+            BlockAppearancePopover(block: block)
+                .environmentObject(model)
+        }
     }
 }
 

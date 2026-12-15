@@ -3,23 +3,50 @@ import MangoYCore
 
 /// 关系层：线画在块**下面**，语义标签做成可点的小胶囊。
 /// 实线 = 用户显式建立；虚线留给 P4 的"共享标签"弱关联（这里不出现）。
+///
+/// P6.2：不再自己观察 model——由 `CanvasBoardContent` 显式传入快照（blocks / relations /
+/// zoom / selectedRelation / linkDrag）。平移等无关状态变化时整层不重算。
 struct RelationLayer: View {
-    @EnvironmentObject private var model: WorkspaceModel
-    let canvasID: CanvasID
+    let model: WorkspaceModel
+    let blocks: [Block]
+    let relations: [Relation]
+    let zoom: CGFloat
+    let selectedRelation: RelationID?
+    let linkDrag: LinkDrag?
+    /// 端点查找表：200 块 × 每条关系线性 first(where:) 是 O(n·m)，一次 body 建一次字典
+    private let blockIndex: [BlockID: Block]
+
+    init(
+        model: WorkspaceModel,
+        blocks: [Block],
+        relations: [Relation],
+        zoom: CGFloat,
+        selectedRelation: RelationID?,
+        linkDrag: LinkDrag?
+    ) {
+        self.model = model
+        self.blocks = blocks
+        self.relations = relations
+        self.zoom = zoom
+        self.selectedRelation = selectedRelation
+        self.linkDrag = linkDrag
+        var index: [BlockID: Block] = [:]
+        index.reserveCapacity(blocks.count)
+        for block in blocks { index[block.id] = block }
+        self.blockIndex = index
+    }
 
     var body: some View {
-        let blocks = model.blocks
-        let relations = model.relations()
-
         ZStack(alignment: .topLeading) {
-            SwiftUI.Canvas { context, _ in                for relation in relations {
-                    guard let from = blocks.first(where: { $0.id == relation.from }),
-                          let to = blocks.first(where: { $0.id == relation.to })
+            SwiftUI.Canvas { context, _ in
+                for relation in relations {
+                    guard let from = blockIndex[relation.from],
+                          let to = blockIndex[relation.to]
                     else { continue }
                     // 端点裁到块边框外侧：线不进块内，箭头才不会被块盖住
                     let start = borderPoint(of: from, toward: center(of: to))
                     let end = borderPoint(of: to, toward: center(of: from))
-                    let selected = model.selectedRelation == relation.id
+                    let selected = selectedRelation == relation.id
                     let color = selected ? MangoTheme.accent : MangoTheme.textMuted.opacity(0.55)
                     let width: CGFloat = selected ? 1.8 : 1.2
 
@@ -36,9 +63,9 @@ struct RelationLayer: View {
                 }
 
                 // 正在拉的线：虚线预览，松手前不发命令
-                if let drag = model.linkDrag, let point = drag.point,
-                   let source = blocks.first(where: { $0.id == drag.from }) {
-                    let target = CGPoint(x: point.x * model.zoom, y: point.y * model.zoom)
+                if let drag = linkDrag, let point = drag.point,
+                   let source = blockIndex[drag.from] {
+                    let target = CGPoint(x: point.x * zoom, y: point.y * zoom)
                     var preview = Path()
                     preview.move(to: borderPoint(of: source, toward: target))
                     preview.addLine(to: target)
@@ -55,7 +82,7 @@ struct RelationLayer: View {
             .allowsHitTesting(false)
 
             ForEach(relations) { relation in
-                if let pill = pillPoint(for: relation, in: blocks) {
+                if let pill = pillPoint(for: relation) {
                     labelPill(relation)
                         .position(pill)
                 }
@@ -66,14 +93,14 @@ struct RelationLayer: View {
 
     private func center(of block: Block) -> CGPoint {
         CGPoint(
-            x: (block.frame.x + block.frame.width / 2) * model.zoom,
-            y: (block.frame.y + block.frame.height / 2) * model.zoom
+            x: (block.frame.x + block.frame.width / 2) * zoom,
+            y: (block.frame.y + block.frame.height / 2) * zoom
         )
     }
 
-    private func pillPoint(for relation: Relation, in blocks: [Block]) -> CGPoint? {
-        guard let from = blocks.first(where: { $0.id == relation.from }),
-              let to = blocks.first(where: { $0.id == relation.to })
+    private func pillPoint(for relation: Relation) -> CGPoint? {
+        guard let from = blockIndex[relation.from],
+              let to = blockIndex[relation.to]
         else { return nil }
         let a = borderPoint(of: from, toward: center(of: to))
         let b = borderPoint(of: to, toward: center(of: from))
@@ -98,8 +125,8 @@ struct RelationLayer: View {
         let dx = target.x - c.x
         let dy = target.y - c.y
         guard dx != 0 || dy != 0 else { return c }
-        let halfW = block.frame.width * model.zoom / 2 + gap
-        let halfH = block.frame.height * model.zoom / 2 + gap
+        let halfW = block.frame.width * zoom / 2 + gap
+        let halfH = block.frame.height * zoom / 2 + gap
         let tx = dx == 0 ? CGFloat.greatestFiniteMagnitude : halfW / abs(dx)
         let ty = dy == 0 ? CGFloat.greatestFiniteMagnitude : halfH / abs(dy)
         let t = min(tx, ty)
@@ -127,7 +154,7 @@ struct RelationLayer: View {
     // MARK: - 标签胶囊
 
     private func labelPill(_ relation: Relation) -> some View {
-        let selected = model.selectedRelation == relation.id
+        let selected = selectedRelation == relation.id
         return Button {
             model.selectedRelation = selected ? nil : relation.id
         } label: {

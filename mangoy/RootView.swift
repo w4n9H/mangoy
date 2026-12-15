@@ -76,6 +76,7 @@ struct RootView: View {
             #if DEBUG
             // 从终端直接跑二进制时不会自动到前台（LaunchServices 不知道这个实例），走查截图全靠它
             NSApp.activate(ignoringOtherApps: true)
+            PerfProbe.mark("first-canvas-ready", "blocks=\(model.blocks.count)")
             #endif
         }
         .onChange(of: model.selectedCanvas) { _, canvas in
@@ -87,6 +88,13 @@ struct RootView: View {
         }
         .task {
             #if DEBUG
+            // P6.2 性能走查口子：
+            if let mode = ProcessInfo.processInfo.environment["MANGOY_PERF_MODE"] {
+                await runPerfMode(mode)
+            }
+            if ProcessInfo.processInfo.environment["MANGOY_PERF_SEARCH"] == "1" {
+                await runPerfSearch()
+            }
             // P6.1e 走查口子：`MANGOY_WINDOW_SIZE=1100x720` 把主窗设成指定内容尺寸（验最小窗不裁切）
             if let raw = ProcessInfo.processInfo.environment["MANGOY_WINDOW_SIZE"] {
                 let parts = raw.lowercased().split(separator: "x").compactMap { Double($0) }
@@ -284,4 +292,75 @@ struct RootView: View {
         .buttonStyle(.plain)
         .help(model.inspectorVisible ? "收起右栏（⌥⌘I）" : "展开右栏（⌥⌘I）")
     }
+    // MARK: - P6.2 性能走查（仅 DEBUG）
+
+    #if DEBUG
+    @MainActor
+    private func runPerfMode(_ mode: String) async {
+        if mode == "graphpan" {
+            model.setMode(.graph)
+        }
+        if mode == "pan100" {
+            model.zoom = 1
+            model.centerContent()
+        }
+        try? await Task.sleep(for: .milliseconds(1200))
+        let basePan = model.pan
+        let baseZoom = model.zoom
+        let baseGraphPan = model.graphPan
+        // 先量 2 秒空闲出帧，确认显示链接本身正常
+        PerfProbe.beginFrames()
+        try? await Task.sleep(for: .seconds(2))
+        PerfProbe.endFrames("canvas-\(mode)-idle", "blocks=\(model.blocks.count)")
+        if mode == "zoom" {
+            model.beginZoomPreview(anchor: CGPoint(x: model.viewport.width / 2, y: model.viewport.height / 2))
+        }
+        PerfProbe.beginDrive { t in
+            guard t <= 5.0 else { return }
+            switch mode {
+            case "zoom":
+                model.setZoomPreview(target: baseZoom * (1 + 0.35 * sin(t * 2)))
+            case "graphpan":
+                model.graphPan = CGSize(
+                    width: baseGraphPan.width + 80 * sin(t * 2),
+                    height: baseGraphPan.height + 50 * cos(t * 1.6)
+                )
+            default:
+                model.pan = CGSize(
+                    width: basePan.width + 160 * sin(t * 2),
+                    height: basePan.height + 90 * cos(t * 1.6)
+                )
+            }
+        }
+        PerfProbe.mark("perf-drive-start", "mode=\(mode) blocks=\(model.blocks.count)")
+        try? await Task.sleep(for: .seconds(5.5))
+        PerfProbe.stopDrive()
+        PerfProbe.endFrames("canvas-\(mode)", "blocks=\(model.blocks.count) graphNodes=\(model.graphSnapshot.nodes.count)")
+        if mode == "zoom" {
+            // 提交后要重新排一次 200 块 + 重栅格：单独量提交这一下的卡顿
+            PerfProbe.beginFrames()
+            PerfProbe.time("zoom-commit") { model.commitZoomPreview() }
+            try? await Task.sleep(for: .milliseconds(900))
+            PerfProbe.endFrames("zoom-commit-hold", "blocks=\(model.blocks.count)")
+        }
+        model.pan = basePan
+        model.zoom = baseZoom
+        model.graphPan = baseGraphPan
+    }
+
+    @MainActor
+    private func runPerfSearch() async {
+        try? await Task.sleep(for: .milliseconds(700))
+        model.setMode(.search)
+        try? await Task.sleep(for: .milliseconds(300))
+        for word in ["信息", "信息结构", "来源", "原则", "知识"] {
+            model.searchQuery = word
+            model.refreshSearch(resetCursor: true)
+            PerfProbe.mark("search-typed", "len=\(word.count) hits=\(model.searchHits.count)")
+            try? await Task.sleep(for: .milliseconds(180))
+        }
+        PerfProbe.mark("search-typed-done")
+    }
+    #endif
+
 }

@@ -291,7 +291,15 @@ final class LocalServiceController: ObservableObject {
     // MARK: - 调用记录
 
     func refreshCalls() async {
-        calls = await log.recent(limit: 50)
+        #if DEBUG
+        let start = CFAbsoluteTimeGetCurrent()
+        #endif
+        let latest = await log.recent(limit: 50)
+        calls = latest
+        #if DEBUG
+        let ms = (CFAbsoluteTimeGetCurrent() - start) * 1000
+        PerfProbe.mark("service-calls-refresh", String(format: "ms=%.2f count=%d", ms, latest.count))
+        #endif
     }
 
     func clearCalls() async {
