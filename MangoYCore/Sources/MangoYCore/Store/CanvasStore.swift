@@ -19,7 +19,8 @@ public final class CanvasStore {
     public private(set) var lastPersistenceError: String?
 
     private var log: EventLog?
-    private var projection: Projection?
+    /// 投影句柄：写入口只在 CanvasStore 内；`SearchIndex` 的召回/搜索扩展跨文件只读它。
+    private(set) var projection: Projection?
 
     private var undoneChanges: [CanvasID: Set<UUID>] = [:]
     private var undoStacks: [CanvasID: [UUID]] = [:]

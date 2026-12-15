@@ -87,6 +87,17 @@ public enum SearchTokenizer {
         return parts.map { "\"\($0)\"" }.joined(separator: " AND ")
     }
 
+    /// P5.1 召回用：OR 连接（召回要宽，过闸交给 LLM 相关性筛选）；去重保持顺序。
+    static func orMatchExpression(for query: String) -> String? {
+        var seen = Set<String>()
+        var parts: [String] = []
+        for token in tokens(query) where seen.insert(token).inserted {
+            parts.append("\"\(token)\"")
+        }
+        guard !parts.isEmpty else { return nil }
+        return parts.joined(separator: " OR ")
+    }
+
     // MARK: - 字符分类
 
     private static func foldWidth(_ scalar: Unicode.Scalar) -> Unicode.Scalar {

@@ -103,6 +103,22 @@ public enum SearchIndex {
                              in projection: Projection) -> Int {
         (try? SearchRows.count(query, scope: scope, in: projection)) ?? 0
     }
+
+    /// P5.1 RAG 召回：问题 token 以 OR 组合 + bm25 排序；范围由调用方算好的允许画布集合决定
+    /// （`nil` = 不限画布）。只是候选池，能否进回答由 `RelevanceGate` 决定。
+    @MainActor
+    public static func recall(_ query: String, allowedCanvasIDs: Set<CanvasID>?,
+                              limit: Int, in projection: Projection) -> [BlockHit] {
+        (try? SearchRows.recall(query, allowedCanvasIDs: allowedCanvasIDs, limit: limit, in: projection)) ?? []
+    }
+}
+
+/// P5.1：把「允许画布集合 + OR 召回」接到 `CanvasStore`（读投影，不碰事件流）。
+extension CanvasStore {
+    func recallSearch(_ query: String, allowedCanvasIDs: Set<CanvasID>?, limit: Int) -> [BlockHit] {
+        guard let projection else { return [] }
+        return SearchIndex.recall(query, allowedCanvasIDs: allowedCanvasIDs, limit: limit, in: projection)
+    }
 }
 
 enum SearchRows {
@@ -122,21 +138,45 @@ enum SearchRows {
             terms = SearchTokenizer.tokens(trimmed)
             rows = try projection.searchBlocks(match: expression, scope: scope, limit: limit)
         }
-        return rows.compactMap { row in
-            guard let blockRaw = row.first?.stringValue, let blockUUID = UUID(uuidString: blockRaw),
-                  let canvasRaw = row.count > 1 ? row[1].stringValue : nil,
-                  let canvasUUID = UUID(uuidString: canvasRaw),
-                  let body = row.count > 3 ? row[3].stringValue : nil
-            else { return nil }
-            let title = row[2].stringValue
-            return BlockHit(
-                canvas: CanvasID(raw: canvasUUID),
-                block: BlockID(raw: blockUUID),
-                title: (title?.isEmpty ?? true) ? nil : title,
-                body: body,
-                range: firstRange(in: body, terms: terms)
-            )
+        return rows.compactMap { hit(from: $0, terms: terms) }
+    }
+
+    /// 召回：token OR 组合（FTS，bm25 排序）或短查询 LIKE 回退；返回顺序即候选排序。
+    @MainActor
+    static func recall(_ raw: String, allowedCanvasIDs: Set<CanvasID>?, limit: Int,
+                       in projection: Projection) throws -> [BlockHit] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, limit > 0 else { return [] }
+        if let allowedCanvasIDs, allowedCanvasIDs.isEmpty { return [] }
+        let rows: [[SQLValue]]
+        let terms: [String]
+        if SearchTokenizer.isShortQuery(trimmed) {
+            let term = SearchTokenizer.normalize(trimmed).replacingOccurrences(of: " ", with: "")
+            guard !term.isEmpty else { return [] }
+            terms = [term]
+            rows = try projection.ragRecallBlocks(like: term, allowedCanvasIDs: allowedCanvasIDs, limit: limit)
+        } else {
+            guard let expression = SearchTokenizer.orMatchExpression(for: trimmed) else { return [] }
+            terms = SearchTokenizer.tokens(trimmed)
+            rows = try projection.ragRecallBlocks(match: expression, allowedCanvasIDs: allowedCanvasIDs, limit: limit)
         }
+        return rows.compactMap { hit(from: $0, terms: terms) }
+    }
+
+    static func hit(from row: [SQLValue], terms: [String]) -> BlockHit? {
+        guard let blockRaw = row.first?.stringValue, let blockUUID = UUID(uuidString: blockRaw),
+              let canvasRaw = row.count > 1 ? row[1].stringValue : nil,
+              let canvasUUID = UUID(uuidString: canvasRaw),
+              let body = row.count > 3 ? row[3].stringValue : nil
+        else { return nil }
+        let title = row.count > 2 ? row[2].stringValue : nil
+        return BlockHit(
+            canvas: CanvasID(raw: canvasUUID),
+            block: BlockID(raw: blockUUID),
+            title: (title?.isEmpty ?? true) ? nil : title,
+            body: body,
+            range: firstRange(in: body, terms: terms)
+        )
     }
 
     @MainActor
