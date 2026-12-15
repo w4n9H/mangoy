@@ -1,6 +1,6 @@
 # P5 库内问答与能力开放：micro rag agent + 本地端口（设计稿）
 
-> 状态：**草案 v1 · 2026-12-15**。前置：P4 已交付（tag `0.0.4`，门禁 317 绿，`P4-functional-design.md` §13）。
+> 状态：**已交付 · 2026-12-15**（P5.1a/b 库内问答、P5.2a/b 本地只读服务已完成；P5.1c 语义召回冻结；P5.2 不含外部写入）。前置：P4 已交付（tag `0.0.4`，门禁 317 绿，`P4-functional-design.md` §13）。
 > 输入：`P0-functional-design.md` §3 的 D5（FTS5 已立；micro rag agent 放 P5.1；**不引外部 embedding、不引本地 Qwen**；原计划试系统内置 `NLEmbedding` 的 P5.1c 已于 2026-12-15 冻结，纯 FTS + LLM 筛选路线够用，见 §11）与 D7（默认关、只听 `127.0.0.1`、每次开启一次性 token、默认只读、写能力单开、调用记录）+ §4 的 P5 / P6 行（P5 = 库内问答 + 能力开放，内部 P5.1 / P5.2 两个出口；P6 = 打磨与指标）。
 > 这一页只回答一件事：**库里的东西，除了人翻，能不能直接问；同一套答案，能不能让本机其他应用拿到。**
 > P5.1 的检索主路 = **FTS5 OR 召回候选 → LLM 相关性筛选（借鉴 `autocoder-nano` 的 `doc_filter.py`：`yes/no` + 0–10 分、阈值 6）→ 带引用的回答 / 明说拒答**；纯关键词检索，内置语义召回已冻结。
@@ -585,7 +585,7 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 
 ---
 
-## 11. 落地记录（待实现后补）
+## 11. 落地记录
 
 ### P5.1a（Core `RAG/`，已完成，门禁 338 cases 绿）
 
@@ -643,3 +643,14 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 - 口径差异 / 待议：`LoopbackServer` 落在 Core `Service/`（未加 Core 单测，网络层由手测 #8–#14 覆盖，门禁仍 347 cases 绿）；`/v1/search` 的 `score` 实测原始 `round(max(0, -bm25) × 100)` 在短查询下多为 0，已按 2026-12-15 拍板改为**可观测的 1–10 正整数**（本次命中内相对归一：最强 10、其余按比例缩放并夹在 1–10，`hits` 按 score 不增排序；新增 `ServiceTests.testSearchScoreIsObservablePositiveInteger` 断言整数值 / 范围 / 排序 / 强命中 10 与弱命中 <10，先造红后转绿）；真机点击交互（显示/隐藏、复制、重新生成、清空确认、展开调用行）未逐项点，由走查口子 + P5.2a 单测间接覆盖，建议真机点验。
 - 门禁：`./scripts/gate.sh` → step1 PASS 348 cases、step2 PASS warnings=0。
 - 未做（留给 P5.2c）：设计文档状态行收尾、`CHANGELOG` / `README`（仓库目前无 `CHANGELOG`、`README.md` 为空，是否新建/补写待拍板）、§7.2 全表过与走查；commit 待拍板。
+
+### P5.2c（收尾：CHANGELOG / README / 文档状态 / 走查归档，已完成，门禁 348 cases 绿）
+
+- 新增 `CHANGELOG.md`：按版本/阶段（0.0.0 → 0.1.0）记录 Added / Changed / 冻结 / 验证；0.1.0 覆盖 P5.1a/b + P5.2a/b，注明 `/v1/search` `score` 归一 1–10、P5.1c 冻结、写能力不含。
+- 补写 `README.md`（原文件仅 `# mangoy`）：定位、功能概览、环境与构建命令（`./scripts/gate.sh` / `swift test --package-path MangoYCore`）、目录结构、`~/.mangoy/` 数据与隐私口径、文档索引与许可。
+- 文档状态行：P5 设计稿顶部由「草案 v1」改为「已交付 · 2026-12-15（P5.1a/b、P5.2a/b 完成；P5.1c 冻结；P5.2 不含外部写入）」；§11 标题去掉「待实现后补」。
+- §7.2 验收覆盖情况（如实）：
+  - 已走查：P5.2 #8–#14、#16（真机 App + 假 DeepSeek + `curl` + `lsof`，详见 P5.2b 记录；含默认关、端口占用、改端口/标签范围重启记住、关闭后拒绝、口令零落盘）；P5.1 #1/#2/#3/#7 主体（P5.1b 假模型走查 + 本轮阈值 10 → `refused/no_relevant` 复核）。
+  - 未做真机点击：本机未授权辅助功能（System Events / 鼠标键盘无法脚本驱动），P5.1 #4（冲突渲染）、#5（断网/无 key 失败条）、#6（提问中取消）与设置页按钮点击（显示/隐藏、复制、重新生成、清空确认、展开调用行）留待人工点验；对应 Core 行为已有单测/走查口子覆盖。#15 不验收（写能力不在 P5.2）。
+- 门禁：`./scripts/gate.sh` → step1 PASS 348 cases、step2 PASS warnings=0。
+- 提交：P5.2b 已提交 `af755fd`（含 `/v1/search` `score` 1–10 正整数与新增 `testSearchScoreIsObservablePositiveInteger`，先造红后转绿）；P5.2c 收尾单独提交。
