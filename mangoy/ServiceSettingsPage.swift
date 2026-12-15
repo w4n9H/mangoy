@@ -324,9 +324,13 @@ private struct ServiceSettingsContent: View {
             }
             MangoDivider()
             if controller.calls.isEmpty {
-                Text("暂无")
-                    .font(MangoType.meta)
-                    .foregroundStyle(MangoTheme.textSecondary)
+                EmptyStateView(
+                    symbol: "tray",
+                    title: "暂无调用记录",
+                    detail: "客户端调用开放服务后，记录会列在这里",
+                    compact: true
+                )
+                .frame(maxWidth: .infinity)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(controller.calls) { call in

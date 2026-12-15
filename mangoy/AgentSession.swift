@@ -460,6 +460,8 @@ final class AgentSession: ObservableObject {
                 runOutcome = .done
                 pushTrace(.output("已生成《\(draft.title)》：\(draft.sections.count) 块 · \(draft.relations.count) 条关系"))
                 phase = .done
+                workspace.recordMetric(.canvasGenerated, canvasID: installed.canvas, source: "agent")
+                workspace.recordMetric(.canvasCreated, canvasID: installed.canvas, source: "agent")
             }
             finishRun()
             task = nil
@@ -938,6 +940,9 @@ final class AgentSession: ObservableObject {
             } else if let finishSummary, !finishSummary.isEmpty {
                 runOutcome = .done
                 pushTrace(.output(finishSummary))
+            }
+            if runOutcome == .done, writes > 0, let canvasID {
+                workspace.recordMetric(.canvasGenerated, canvasID: canvasID, source: "agent")
             }
             finishRun()
             task = nil

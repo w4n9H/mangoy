@@ -6,6 +6,10 @@ import MangoYCore
 struct MangoYApp: App {
     /// 演示数据只在"库是空的"且显式开了 demo 时铺一次——落盘走的是和正式使用完全同一条路，
     /// 所以演示模式也能验崩溃恢复（配合 `MANGOY_HOME` 指到临时目录）。
+    init() {
+        ShortcutCatalog.verifyUniqueBindings()
+    }
+
     @StateObject private var model: WorkspaceModel = {
         #if DEBUG
         PerfProbe.mark("init-start")
@@ -51,23 +55,23 @@ struct MangoYApp: App {
         .commands {
             CommandGroup(replacing: .undoRedo) {
                 Button("撤销") { model.undo() }
-                    .keyboardShortcut("z", modifiers: .command)
+                    .catalogShortcut(.undo)
                     .disabled(!model.canUndo || model.editingBlock != nil || model.agentRunning)
                 Button("重做") { model.redo() }
-                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .catalogShortcut(.redo)
                     .disabled(!model.canRedo || model.editingBlock != nil || model.agentRunning)
             }
             // ⌘N 被系统「New」占着（它会开新窗口，我们不支持多窗口），整组换掉
             CommandGroup(replacing: .newItem) {
                 Button("新建画布") { model.newCanvas() }
-                    .keyboardShortcut("n", modifiers: .command)
+                    .catalogShortcut(.newCanvas)
                 Button("新建文本块") { model.addBlock(at: centerOfCanvas) }
-                    .keyboardShortcut("t", modifiers: [.command, .shift])
+                    .catalogShortcut(.newBlock)
                     .disabled(model.canvas == nil)
                 Button("复制画布") {
                     if let canvas = model.canvas { model.duplicate(canvas.id) }
                 }
-                .keyboardShortcut("d", modifiers: .command)
+                .catalogShortcut(.duplicateCanvas)
                 .disabled(model.canvas == nil)
             }
             // 系统「全选」占着 ⌘A 且优先，只能整组替换掉 pasteboard 才能拿到这个键。
@@ -80,49 +84,53 @@ struct MangoYApp: App {
                 //    所以改成恒启用 + `routeEdit` 现场判：有文本焦点就转发，没有才走画布语义。
                 //    代价：没有文本焦点时按 ⌘C 会弹一句「选中的块没有正文可复制」，不算问题。
                 Button("全选块") { model.routeEdit(#selector(NSText.selectAll(_:))) { model.selectAll() } }
-                    .keyboardShortcut("a", modifiers: .command)
+                    .catalogShortcut(.selectAll)
                 Button("在画布内查找") { model.openFind() }
-                    .keyboardShortcut("f", modifiers: .command)
+                    .catalogShortcut(.findInCanvas)
                     .disabled(model.canvas == nil)
                 Button("拷贝正文") { model.routeEdit(#selector(NSText.copy(_:))) { model.copySelectionText() } }
-                    .keyboardShortcut("c", modifiers: .command)
+                    .catalogShortcut(.copy)
                 Button("剪切") { model.routeEdit(#selector(NSText.cut(_:))) {} }
-                    .keyboardShortcut("x", modifiers: .command)
+                    .catalogShortcut(.cut)
                 Button("粘贴") { model.routeEdit(#selector(NSText.paste(_:))) {} }
-                    .keyboardShortcut("v", modifiers: .command)
+                    .catalogShortcut(.paste)
             }
             CommandMenu("画布") {
                 // P4 §3：一级切换（画布 / 图谱 / 搜索）
                 Button("画布") { model.setMode(.canvas) }
-                    .keyboardShortcut("1", modifiers: .control)
+                    .catalogShortcut(.modeCanvas)
                 Button("图谱") { model.setMode(.graph) }
-                    .keyboardShortcut("2", modifiers: .control)
+                    .catalogShortcut(.modeGraph)
                 Button("搜索") { model.setMode(.search) }
-                    .keyboardShortcut("3", modifiers: .control)
+                    .catalogShortcut(.modeSearch)
                 Button("搜索所有画布…") { model.openGlobalSearch() }
-                    .keyboardShortcut("f", modifiers: [.command, .shift])
+                    .catalogShortcut(.globalSearch)
                 Divider()
                 Button("适应内容") { model.fit() }
-                    .keyboardShortcut("0", modifiers: .command)
+                    .catalogShortcut(.fit)
                 Button("回到 100%") { model.zoomReset() }
-                    .keyboardShortcut("1", modifiers: .command)
+                    .catalogShortcut(.zoom100)
                 Divider()
                 Button(model.inspectorVisible ? "收起右栏" : "展开右栏") {
                     MangoTheme.Motion.run(.easeInOut(duration: 0.18)) { model.inspectorVisible.toggle() }
                 }
-                .keyboardShortcut("i", modifiers: [.command, .option])
+                .catalogShortcut(.toggleInspector)
                 Divider()
                 Button("编组") { model.groupSelection() }
-                    .keyboardShortcut("g", modifiers: .command)
+                    .catalogShortcut(.group)
                     .disabled(model.selection.count < 2)
                 Button("解组") { model.ungroupSelection() }
-                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                    .catalogShortcut(.ungroup)
                     .disabled(model.selection.isEmpty)
                 Divider()
                 Button("删除选中块") { model.deleteSelection() }
-                    .keyboardShortcut(.delete, modifiers: [])
+                    .catalogShortcut(.deleteSelection)
                     // 编辑时让位给 NSTextView 的退格（否则打字按删除键 = 删块）
                     .disabled(model.selection.isEmpty || model.editingBlock != nil)
+            }
+            CommandGroup(replacing: .help) {
+                Button("快捷键一览") { model.showShortcutSheet = true }
+                    .catalogShortcut(.shortcutsHelp)
             }
         }
     }

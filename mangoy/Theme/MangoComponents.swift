@@ -87,3 +87,67 @@ extension View {
         mangoCard(padding: MangoTheme.Metric.cardPadding)
     }
 }
+
+/// P6.3 §5.2：统一空态组件。`symbol` 线性 SF Symbol + 标题 + 最多两行说明 +
+/// 一个主按钮（可选）+ 次级动作 / 小提示；不铺插画，居中偏上，不压住主导航。
+struct EmptyStateView: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    var primaryTitle: String? = nil
+    var primaryAction: (() -> Void)? = nil
+    var primaryDisabled: Bool = false
+    var secondaryTitle: String? = nil
+    var secondaryAction: (() -> Void)? = nil
+    var hint: String? = nil
+    var compact: Bool = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: compact ? 20 : 30, weight: .regular))
+                .foregroundStyle(MangoTheme.accent.opacity(compact ? 0.45 : 0.55))
+            Text(title)
+                .font(compact ? MangoType.section : MangoType.title)
+                .foregroundStyle(MangoTheme.textPrimary)
+                .multilineTextAlignment(.center)
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(MangoType.uiRegular)
+                    .foregroundStyle(MangoTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let primaryTitle, let primaryAction {
+                Button(primaryTitle, action: primaryAction)
+                    .buttonStyle(.plain)
+                    .font(MangoType.ui)
+                    .foregroundStyle(MangoTheme.onAccent)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.md, style: .continuous)
+                        .fill(MangoTheme.accentAction))
+                    .opacity(primaryDisabled ? 0.5 : 1)
+                    .disabled(primaryDisabled)
+                    .padding(.top, 4)
+            }
+            if let secondaryTitle, let secondaryAction {
+                Button(secondaryTitle, action: secondaryAction)
+                    .buttonStyle(.plain)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.accentAction)
+            }
+            if let hint {
+                Text(hint)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.textTertiary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, compact ? 10 : 16)
+        .frame(maxWidth: compact ? 300 : 380)
+    }
+}

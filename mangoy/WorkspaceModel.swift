@@ -38,6 +38,12 @@ final class CanvasCullState: ObservableObject {
 @MainActor
 final class WorkspaceModel: ObservableObject {
     let store: CanvasStore
+    /// P6.3：本地使用指标（只存本机，fire-and-forget，写失败静默）
+    let metrics = MetricsStore()
+    /// 指标会话关联：一次搜索 / 提问提交对应一个 sessionID
+    private var searchSessionID: UUID?
+    private var askSessionID: UUID?
+    private var lastRecordedSearchQuery = ""
 
     /// store 不是 ObservableObject，靠它驱动重绘（每次命令成功后 +1）。
     @Published private(set) var revision = 0
@@ -129,6 +135,17 @@ final class WorkspaceModel: ObservableObject {
     @Published var graphNeedsInitialFit = true
     /// 左栏标签段筛选（纯 UI 态，不写事件）
     @Published var libraryTag: TagID?
+    /// P6.3：快捷键一览浮层
+    @Published var showShortcutSheet = false
+
+    /// P6.3：记一条本地指标（fire-and-forget，不阻塞 UI，写失败静默）
+    func recordMetric(_ kind: MetricEvent.Kind, canvasID: CanvasID? = nil,
+                      sessionID: UUID? = nil, tab: String? = nil, source: String? = nil) {
+        let event = MetricEvent(kind: kind, canvasID: canvasID?.raw.uuidString,
+                                sessionID: sessionID, tab: tab, source: source)
+        let metrics = self.metrics
+        Task { await metrics.record(event) }
+    }
 
     /// P6.2：块正文 Markdown 解析缓存（纯派生值，不进 @Published——避免渲染时反复解析 200 块）
     private var markdownCache: [BlockID: (text: String, blocks: [MarkdownBlock])] = [:]
@@ -173,6 +190,9 @@ final class WorkspaceModel: ObservableObject {
         #else
         self.searchStatus = store.prepareSearch()
         #endif
+        if let first = selectedCanvas {
+            recordMetric(.canvasOpened, canvasID: first, source: "launch")
+        }
     }
 
     // MARK: - 读
@@ -486,10 +506,11 @@ final class WorkspaceModel: ObservableObject {
             needsInitialFit = true
             selection = []
             editingBlock = nil
+            recordMetric(.canvasCreated, canvasID: CanvasID(raw: id), source: "library")
         }
     }
 
-    func open(_ id: CanvasID) {
+    func open(_ id: CanvasID, source: String = "library") {
         guard selectedCanvas != id else { return }
         selectedCanvas = id
         needsInitialFit = true
@@ -497,6 +518,7 @@ final class WorkspaceModel: ObservableObject {
         editingBlock = nil
         pan = .zero
         zoom = 1
+        recordMetric(.canvasOpened, canvasID: id, source: source)
     }
 
     func select(_ id: BlockID, extend: Bool) {
@@ -577,7 +599,15 @@ final class WorkspaceModel: ObservableObject {
             searchHits = []
             searchTotal = 0
             searchCursor = 0
+            lastRecordedSearchQuery = ""
+            searchSessionID = nil
             return
+        }
+        if keyword != lastRecordedSearchQuery {
+            lastRecordedSearchQuery = keyword
+            let session = UUID()
+            searchSessionID = session
+            recordMetric(.searchSubmitted, sessionID: session, tab: "search", source: "search")
         }
         let scope = currentSearchScope
         #if DEBUG
@@ -647,6 +677,9 @@ final class WorkspaceModel: ObservableObject {
     func submitAsk() {
         let trimmed = askQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        let session = UUID()
+        askSessionID = session
+        recordMetric(.searchSubmitted, sessionID: session, tab: "ask", source: "ask")
         askTask?.cancel()
         let scope = currentAskScope
         let snapshot = ragSettings.config.clamped()
@@ -811,8 +844,9 @@ final class WorkspaceModel: ObservableObject {
     /// 摘要卡「打开这张画布 →」/ 双击节点：切回画布面并适应内容一次
     func openFromGraph(_ canvas: CanvasID) {
         if selectedCanvas != canvas {
-            open(canvas)
+            open(canvas, source: "graph")
         } else {
+            recordMetric(.canvasOpened, canvasID: canvas, source: "graph")
             selection = []
             editingBlock = nil
             pan = .zero
@@ -859,9 +893,13 @@ final class WorkspaceModel: ObservableObject {
             refreshSearch(resetCursor: false)
             return
         }
+        let tab = searchTab == .ask ? "ask" : "search"
+        recordMetric(.resultOpened, canvasID: canvas,
+                     sessionID: tab == "ask" ? askSessionID : searchSessionID,
+                     tab: tab, source: tab)
         pendingJump = block
         mode = .canvas
-        if selectedCanvas != canvas { open(canvas) }
+        if selectedCanvas != canvas { open(canvas, source: tab) }
         needsInitialFit = false
         zoom = max(zoom, 1)
         selection = [block]

@@ -91,10 +91,20 @@ struct LibraryPane: View {
                         row(canvas)
                     }
                     if visibleCanvases.isEmpty {
-                        Text(search.isEmpty ? "还没有画布" : "没有匹配的画布")
-                            .font(MangoType.uiRegular)
-                            .foregroundStyle(MangoTheme.textSecondary)
-                            .padding(.top, 24)
+                        EmptyStateView(
+                            symbol: search.isEmpty ? "rectangle.stack" : "magnifyingglass",
+                            title: search.isEmpty ? "还没有画布" : "没有匹配的画布",
+                            detail: search.isEmpty
+                                ? "先建一张画布，或把一段话贴进底部输入条"
+                                : "换个关键词，或清空搜索看全部",
+                            primaryTitle: search.isEmpty ? "新建画布" : "清空搜索",
+                            primaryAction: {
+                                if search.isEmpty { model.newCanvas() } else { search = "" }
+                            },
+                            compact: true
+                        )
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 16)
                     }
                 }
                 .padding(8)

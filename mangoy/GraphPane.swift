@@ -566,32 +566,32 @@ struct GraphPane: View {
     private func emptyState(snapshot: GraphSnapshot) -> some View {
         let activeCanvases = model.store.canvases().count
         if snapshot.nodes.isEmpty {
-            VStack(spacing: 8) {
-                Image(systemName: "circle.dashed")
-                    .font(MangoType.title)
-                    .foregroundStyle(MangoTheme.textTertiary)
-                if activeCanvases == 0 {
-                    Text("还没有画布")
-                        .font(MangoType.section)
-                        .foregroundStyle(MangoTheme.textPrimary)
-                    Text("先新建一张画布，图谱会在这里长出来")
-                        .font(MangoType.meta)
-                        .foregroundStyle(MangoTheme.textSecondary)
-                } else {
-                    Text("没有符合条件的画布")
-                        .font(MangoType.section)
-                        .foregroundStyle(MangoTheme.textPrimary)
-                    Button("清除过滤") {
+            if activeCanvases == 0 {
+                EmptyStateView(
+                    symbol: "circle.dashed",
+                    title: "还没有画布",
+                    detail: "先新建一张画布，图谱会在这里长出来",
+                    primaryTitle: "新建画布",
+                    primaryAction: {
+                        model.newCanvas()
+                        model.setMode(.canvas)
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                EmptyStateView(
+                    symbol: "line.3.horizontal.decrease.circle",
+                    title: "没有符合条件的画布",
+                    detail: "换个筛选词或清空筛选，图谱会重新出现",
+                    primaryTitle: "清除过滤",
+                    primaryAction: {
                         model.graphTag = nil
                         model.graphQuery = ""
                         model.refreshGraph(resetFit: true)
                     }
-                    .buttonStyle(.plain)
-                    .font(MangoType.meta)
-                    .foregroundStyle(MangoTheme.accentAction)
-                }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if snapshot.nodes.count == 1 {
             bottomHint("再建一张画布，或用标签把它和其他画布连起来")
         } else if snapshot.edges.isEmpty {

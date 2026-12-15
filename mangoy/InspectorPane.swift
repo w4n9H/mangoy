@@ -52,17 +52,14 @@ struct InspectorPane: View {
     }
 
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("还没有对话")
-                .font(MangoType.body)
-                .foregroundStyle(MangoTheme.textSecondary)
-            Text("生成或改这张画布时，你的那句话、它想了什么、调了什么工具、最后说了什么，会按轮留在这里。")
-                .font(MangoType.meta)
-                .foregroundStyle(MangoTheme.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        EmptyStateView(
+            symbol: "bubble.left.and.text.bubble.right",
+            title: "还没有对话",
+            detail: "生成或改这张画布时，你的那句话、它想了什么、调了什么工具、最后说了什么，会按轮留在这里。",
+            compact: true
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, 12)
     }
 
     private var turnList: some View {

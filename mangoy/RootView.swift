@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import MangoYCore
 
 #if DEBUG
 /// 走查指令只跑一次：进程内记账，`.task` 重跑也不会把同一条指令送进两轮
@@ -86,6 +87,9 @@ struct RootView: View {
         .onChange(of: model.revision) { _, _ in
             model.didChangeRevision()
         }
+        .sheet(isPresented: $model.showShortcutSheet) {
+            ShortcutCheatSheet()
+        }
         .task {
             #if DEBUG
             // P6.2 性能走查口子：
@@ -106,6 +110,13 @@ struct RootView: View {
                     }) {
                         w.setContentSize(NSSize(width: parts[0], height: parts[1]))
                     }
+                }
+            }
+            // P6.3 走查口子：启动即打开快捷键一览
+            if ProcessInfo.processInfo.environment["MANGOY_SHORTCUT_SHEET"] == "1" {
+                if !Walkthrough.claim("shortcut-sheet") {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    model.showShortcutSheet = true
                 }
             }
             // P4.4 走查口子：`MANGOY_MODE=graph` 启动即进图谱面（`MANGOY_GRAPH_SELECT=1` 再选中第一个节点）
@@ -193,6 +204,21 @@ struct RootView: View {
                     try? await Task.sleep(for: .milliseconds(ms))
                     model.serviceController.turnOff()
                 }
+            }
+            // P6.3 走查口子：`MANGOY_METRICS_DEMO=1` 往本机指标文件写一组演示事件（只在临时 MANGOY_HOME 下用）
+            if ProcessInfo.processInfo.environment["MANGOY_METRICS_DEMO"] == "1",
+               !Walkthrough.claim("metrics-demo") {
+                let store = MetricsStore()
+                let session = UUID()
+                let canvasRaw = model.selectedCanvas?.raw.uuidString
+                await store.record(MetricEvent(kind: .inputSubmitted, source: "agent"))
+                await store.record(MetricEvent(kind: .inputSubmitted, source: "agent"))
+                if let canvasRaw {
+                    await store.record(MetricEvent(kind: .canvasGenerated, canvasID: canvasRaw, source: "agent"))
+                    await store.record(MetricEvent(kind: .canvasCreated, canvasID: canvasRaw, source: "agent"))
+                }
+                await store.record(MetricEvent(kind: .searchSubmitted, sessionID: session, tab: "search", source: "search"))
+                await store.record(MetricEvent(kind: .resultOpened, canvasID: canvasRaw, sessionID: session, tab: "search", source: "search"))
             }
             // P5.1b 走查口子：`MANGOY_SETTINGS_CATEGORY=rag` 启动后自动打开设置窗（配合上面的分类初值）
             if let category = ProcessInfo.processInfo.environment["MANGOY_SETTINGS_CATEGORY"], !category.isEmpty {

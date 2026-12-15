@@ -627,3 +627,33 @@ struct MetricEvent: Codable, Sendable {
 **未做 / 遗留**
 - 缩放提交瞬间 200 块重排一次（175–195ms，<200ms 阈值；再压低需要“总览固定参考排版”，本轮实验因命中失效已回滚）。
 - P2 记录项均未动；缩放条提示与总览双击行为不一致待拍板；`MANGOY_THEME_SHOWCASE`（可选）与 §7.2 鼠标交互人工点验仍留；P6.3（快捷键 / 空态 / 本地指标埋点）未开始。
+
+### P6.3 快捷键、空态、本地指标埋点（2026-12-15）
+
+**P6.3a 快捷键**
+- 审计现有菜单与局部快捷键：菜单项 21 个（撤销/重做/新建画布/新建文本块/复制画布/全选/查找/拷贝/剪切/粘贴/三模式切换/全局搜索/适应/100%/右栏/编组/解组/删除），局部：输入条 ↩ 提交 · Esc 取消、提问 ⌘↵、搜索 ↑↓/↩/Esc、画布空格拖动平移、滚轮平移/⌘滚轮缩放、双击空白加块、双击块编辑、Esc 退出编辑。
+- 冲突核对：⌘1（100%）与 ⌃1（画布）修饰键不同；⌘F（画布查找）与 ⇧⌘F（全局搜索）不冲突；⌘G/⇧⌘G 只用于编组/解组（查找下一个/上一个无菜单绑定，走查找条 ↩ 与按钮）；⌘A/⌘C/⌘X/⌘V 继续经 `routeEdit` 在文本焦点下转发给第一响应者；Esc 在浮层/面板用 `.cancelAction`、搜索面 `onExitCommand`、块编辑 `onExitCommand` 分层处理；空格平移的本地监听不吞事件（`return event`）且编辑块时跳过。
+- 新增 `mangoy/ShortcutCatalog.swift`（已登记 pbxproj）：`ShortcutID` + `ShortcutItem`（分组：通用/画布/块/输入条/搜索与提问）+ `ShortcutCatalog.all` 单一来源；菜单统一改 `.catalogShortcut(.id)`；`verifyUniqueBindings()` 启动时 DEBUG 断言无重复键位；`ShortcutCheatSheet` 浮层（520×580，分组列表+键帽样式，Esc/关闭按钮），入口：菜单栏「帮助 → 快捷键一览」与 `⌘/`（`model.showShortcutSheet` + RootView `.sheet`）；图标按钮 `.help` 文案与目录一致。
+- 已知限制（P2 记录）：设置窗输入框焦点下按 ⌘Z 仍可能落到画布撤销（块内编辑因菜单项 disabled 已让位，搜索框/设置字段的 ⌘A/⌘C/⌘V 已由 `routeEdit` 转发）；未在本轮改动 undo/redo 菜单的 always-enabled 语义。
+
+**P6.3b 空态**
+- `Theme/MangoComponents.swift` 新增 `EmptyStateView`（线性 SF Symbol 30pt `accent` 55% / compact 20pt、标题 15 semibold、说明 12 secondary 最多两行、主按钮 `accentAction` + `onAccent`、可选次级动作与提示、居中偏上，不铺插画）。
+- 接入场景：左栏无画布（主按钮「新建画布」）/无匹配（「清空搜索」）；画布未选画布（「新建画布」）/0 块（「新建文本块」+ 双击空白 / 粘链接提示）；搜索初始（范围与已收录块数 + ⌘⇧F 提示）/无结果（「清空搜索」+ 可选去标签筛选 + 归档提示）/索引损坏（「重建索引」沿用既有命令）；提问未提问（示例问题）；图谱无画布（「新建画布」）/筛选为空（「清除过滤」）；右栏无对话（升级说明按轮保留）；设置数据页服务最近调用为空（紧凑空态行）。
+- 业务空态逻辑（范围 / 禁用解释）未动，只换表现。
+
+**P6.3c 本地指标**
+- 新增 Core `Metrics/`：`MetricEvent`（六种 kind：inputSubmitted / canvasGenerated / searchSubmitted / resultOpened / canvasOpened / canvasCreated；显式 `CodingKeys` 仅 id/at/kind/canvasID/sessionID/tab/source，不含 query/正文/URL/token/key）、`MetricsStore`（actor，`~/.mangoy/metrics/events.jsonl`，支持 `MANGOY_HOME`，坏行跳过计数，>1MB 且条数 >2000 时保留最近 2000 条，`clear()`；写入失败静默）、`MetricsCalculator`（纯函数，五项信号，ISO 周（周一开头、周四在周内），7 天滚动窗口，多轮完成 24h 内 undo 扣减，无样本 ratio 返回 nil）。
+- App 记录点（六处，全部 `WorkspaceModel.recordMetric` fire-and-forget）：启动恢复打开画布（canvasOpened/launch）；左栏打开（canvasOpened/library）与新建画布（canvasCreated/library）；图谱打开（canvasOpened/graph）与跳转（resultOpened + canvasOpened/search|ask）；搜索关键词变化去抖后首次刷新（searchSubmitted/search 会话）；提问提交（searchSubmitted/ask 会话）；输入条提交（inputSubmitted）；Agent 成功生成（canvasGenerated；新建画布同时 canvasCreated，失败/取消/fallback 不记分子）。跳转统一走 `jump(to:on:)`，提问引用与搜索结果共用同一 resultOpened 记录。
+- 设置 → 数据新增「使用情况（仅本机）」卡：五项信号（近 7 天；无样本显示「暂无样本」，不显示 0）、口径说明、底部隐私说明、复制摘要（NSPasteboard）、清空统计（二次确认，只清 events.jsonl）；数据来源：events.jsonl + 画布事件流（origin=human 的内容编辑、undo 事件）+ AgentTraceStore（每画布 runs，outcome==done）+ 画布 createdAt。
+- DEBUG 走查口子：`MANGOY_METRICS_DEMO=1` 写一组演示事件（配 `MANGOY_HOME` 临时目录）。
+- 验证：新增 `MangoYCoreTests/MetricsTests.swift` 9 条（先造红：桩实现下 15 处失败 → 恢复实现后全过）：五项公式、7 天窗口（8 天前排除）、生成后 7 天内人工编辑（8 天排除、生成前编辑不算）、多轮完成与 24h 撤销扣减、检索跳转按 session 关联、ISO 周边界（周一 00:00 计入、周日前 1 秒不计入、创建早于本周才算、重复打开去重）、无样本 nil、序列化仅允许键且无 query/token/key/text/url/question、坏行跳过、清空、>1MB 裁剪（保留最近 2000 条）。
+- 实跑：`MANGOY_HOME=/tmp/mangoy-p63-demo MANGOY_DEMO=1 MANGOY_METRICS_DEMO=1 MANGOY_SETTINGS_CATEGORY=data` 截图确认设置页读回 `输入成功转成画布 50%（1/2）`、`生成后 7 天内继续人工编辑 100%（1/1）`、`检索后跳转到来源 100%（1/1）`、多轮/本周无样本显示；`events.jsonl` 7 行仅含允许字段；`MANGOY_SHORTCUT_SHEET=1` 截图确认快捷键一览分组与 Esc 关闭。
+
+**复核**
+- 门禁：`./scripts/gate.sh` → step1 PASS 358 cases（349 + 9 指标）、step2 PASS warnings=0、`GATE GREEN`；`python3 scripts/theme_guard.py` → PASS（硬编码 0、zoom 字号白名单 9、浅/深各 40 token 达标）；全仓无新增 TODO/FIXME。
+- 截图：`/tmp/mangoy-p61e-shots/p63-data.jpg`（数据页使用情况卡）、`p63-shortcuts.jpg`（快捷键一览浮层）。
+- 隐私：指标文件仅本机追加，App 指标记录无网络调用；`MetricsTests` 断言序列化不含 query/token/key/text/url/question。
+
+**未做 / 遗留**
+- §7.2 逐项人工点验（快捷键一览外逐键手测、空态深色逐面截图、设置字段 ⌘Z 的 P2 限制）未全量完成；P6.2 记录的 P2 项与缩放条提示不一致仍留待拍板；`MANGOY_THEME_SHOWCASE`（可选）未加。
+- 本轮节奏检讨（用户反馈）：不为看不到体感收益的毫秒级优化反复试验，性能只做必要基线；P6.3 按最小实现收口，未扩大重构。

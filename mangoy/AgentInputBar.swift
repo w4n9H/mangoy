@@ -255,6 +255,7 @@ struct AgentInputBar: View {
         guard canSend else { return }
         let raw = text
         text = ""
+        model.recordMetric(.inputSubmitted, source: "agent")
         session.run(raw, model: model)
     }
 }

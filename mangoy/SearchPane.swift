@@ -388,72 +388,48 @@ struct SearchPane: View {
     }
 
     private var introView: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(MangoType.title)
-                .foregroundStyle(MangoTheme.textTertiary)
-            Text("搜索画布标题、标签和块正文")
-                .font(MangoType.section)
-                .foregroundStyle(MangoTheme.textPrimary)
-            Text("当前范围：\(model.searchIncludeArchived ? "含归档画布" : "全部非归档画布") · 已收录 \(model.indexedBlockCount) 个块")
-                .font(MangoType.meta)
-                .foregroundStyle(MangoTheme.textSecondary)
-                .monospacedDigit()
-            Text("⌘⇧F 随时回到这里")
-                .font(MangoType.meta)
-                .foregroundStyle(MangoTheme.textTertiary)
-        }
+        EmptyStateView(
+            symbol: "magnifyingglass",
+            title: "搜索画布标题、标签和块正文",
+            detail: "当前范围：\(model.searchIncludeArchived ? "含归档画布" : "全部非归档画布") · 已收录 \(model.indexedBlockCount) 个块",
+            hint: "输入关键词开始搜索 · ⌘⇧F 随时回到这里"
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func noResultView(_ keyword: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("没有找到与「\(keyword)」相关的内容")
-                .font(MangoType.title)
-                .foregroundStyle(MangoTheme.textPrimary)
-            Text("· 试试更短的词")
-                .font(MangoType.meta)
-                .foregroundStyle(MangoTheme.textSecondary)
-            if let tag = model.searchTag, let name = model.store.state.tags[tag]?.name {
-                Button("去掉标签「\(name)」筛选") {
-                    model.toggleSearchTag(tag)
-                }
-                .buttonStyle(.link)
-                .font(MangoType.meta)
-                .tint(MangoTheme.accentAction)
-            }
-            if !model.searchIncludeArchived {
-                Text("· 归档画布未参与搜索")
-                    .font(MangoType.meta)
-                    .foregroundStyle(MangoTheme.textSecondary)
-            }
+        var tagName: String?
+        if let tag = model.searchTag, let name = model.store.state.tags[tag]?.name {
+            tagName = name
         }
-        .padding(.top, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        return EmptyStateView(
+            symbol: "magnifyingglass",
+            title: "没有找到与「\(keyword)」相关的内容",
+            detail: "试试更短的词，或调整范围",
+            primaryTitle: "清空搜索",
+            primaryAction: {
+                model.searchQuery = ""
+                model.refreshSearch()
+            },
+            secondaryTitle: tagName.map { "去掉标签「\($0)」筛选" },
+            secondaryAction: tagName == nil ? nil : {
+                if let tag = model.searchTag { model.toggleSearchTag(tag) }
+            },
+            hint: model.searchIncludeArchived ? nil : "归档画布未参与搜索"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func brokenView(_ reason: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle")
-                    .foregroundStyle(MangoTheme.warning)
-                Text("本地索引坏了，画布都还能开")
-                    .font(MangoType.section)
-                    .foregroundStyle(MangoTheme.textPrimary)
-            }
-            Text(reason)
-                .font(MangoType.meta)
-                .foregroundStyle(MangoTheme.textSecondary)
-                .textSelection(.enabled)
-            Button(model.searchRebuilding ? "正在重建…" : "重建索引") {
-                model.rebuildSearchIndex()
-            }
-            .disabled(model.searchRebuilding)
-            Text("索引是派生数据，会从画布内容重新生成，不动画布本身。")
-                .font(MangoType.meta)
-                .foregroundStyle(MangoTheme.textTertiary)
-        }
-        .padding(.top, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        EmptyStateView(
+            symbol: "exclamationmark.triangle",
+            title: "本地索引坏了，画布都还能开",
+            detail: reason,
+            primaryTitle: model.searchRebuilding ? "正在重建…" : "重建索引",
+            primaryAction: { model.rebuildSearchIndex() },
+            primaryDisabled: model.searchRebuilding,
+            hint: "索引是派生数据，会从画布内容重新生成，不动画布本身。"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

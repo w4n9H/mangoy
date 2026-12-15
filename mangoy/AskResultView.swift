@@ -27,23 +27,12 @@ struct AskResultView: View {
     // MARK: - 空态 / 进度 / 失败
 
     private var idleView: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "text.magnifyingglass")
-                .font(MangoType.title)
-                .foregroundStyle(MangoTheme.textTertiary)
-            Text("问这个库")
-                .font(MangoType.section)
-                .foregroundStyle(MangoTheme.textPrimary)
-            Text("提问会检索全部可读画布的块正文，回答只依据库里的内容，并标出每一条来源 · 回答不会写入画布")
-                .font(MangoType.meta)
-                .foregroundStyle(MangoTheme.textSecondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("召回数、阈值、模型可在 设置 → 库内问答 调整")
-                .font(MangoType.meta)
-                .foregroundStyle(MangoTheme.textTertiary)
-        }
-        .padding(.horizontal, 24)
+        EmptyStateView(
+            symbol: "text.magnifyingglass",
+            title: "问这个库",
+            detail: "提问会检索全部可读画布的块正文，回答只依据库里的内容，并标出每一条来源 · 回答不会写入画布",
+            hint: "例如「我写过哪些关于证据回链的原则？」· 召回数、阈值、模型可在 设置 → 库内问答 调整"
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

@@ -38,15 +38,19 @@ struct CanvasPane: View {
                 }
 
                 if model.canvas != nil, model.blocks.isEmpty {
-                    // 有画布但没块：这里不该出现 P2 的三入口，只教"怎么手动加第一个块"
-                    VStack(spacing: 8) {
-                        Text("双击空白处加一个块")
-                            .font(MangoType.section)
-                            .foregroundStyle(MangoTheme.textPrimary)
-                        Text("或按 ⇧⌘T 新建文本块 · 拖块右下角改大小 · 悬停块右边缘拖线连关系")
-                            .font(MangoType.meta)
-                            .foregroundStyle(MangoTheme.textSecondary)
-                    }
+                    // 有画布但没块：统一空态，给下一步（新建文本块 / 双击空白 / 粘链接）
+                    EmptyStateView(
+                        symbol: "square.badge.plus",
+                        title: "这张画布还空着",
+                        detail: "双击空白加一个块，或把链接、Markdown 贴进底部输入条",
+                        primaryTitle: "新建文本块",
+                        primaryAction: {
+                            if let canvas = model.canvas {
+                                model.addBlock(at: CGPoint(x: canvas.size.width / 2, y: canvas.size.height / 2))
+                            }
+                        },
+                        hint: "⇧⌘T 新建文本块 · 拖块右下角改大小 · 悬停块右边缘拖线连关系"
+                    )
                     .padding(18)
                     .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
                         .fill(MangoTheme.surface))
@@ -55,7 +59,6 @@ struct CanvasPane: View {
                     .shadow(color: MangoTheme.shadowFloat,
                             radius: MangoTheme.shadowFloatRadius,
                             y: MangoTheme.shadowFloatY)
-                    .allowsHitTesting(false)
                 }
 
                 if let pending = model.pendingLink {
@@ -575,20 +578,16 @@ struct CanvasPane: View {
     }
 
     private var emptyState: some View {
-        // P2 §6.1：P1 的三张空态卡被一条输入条取代，这里只留一句指路
-        VStack(spacing: 10) {
-            Text("从一种输入开始")
-                .font(MangoType.title)
-                .foregroundStyle(MangoTheme.textPrimary)
-            Text("粘一个链接、选一份 Markdown，或直接说个主题")
-                .font(MangoType.body)
-                .foregroundStyle(MangoTheme.textSecondary)
-            Text("↩ 提交 · 生成过程在右栏，落块后一次 ⌘Z 可整轮撤销")
-                .font(MangoType.meta)
-                .foregroundStyle(MangoTheme.textTertiary)
-        }
-        .padding(24)
-        .allowsHitTesting(false)
+        // P6.3：未选画布 / 还没有画布
+        EmptyStateView(
+            symbol: "square.and.pencil",
+            title: "这里还空着",
+            detail: "先建一张画布，或把一段话贴进底部输入条",
+            primaryTitle: "新建画布",
+            primaryAction: { model.newCanvas() },
+            hint: "粘一个链接、选一份 Markdown，或直接说个主题"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
 }

@@ -298,6 +298,11 @@ private struct DataSettingsPage: View {
         var events: Int
     }
 
+    @State private var summary: MetricsSummary?
+    @State private var metricsEventCount = 0
+    @State private var showClearMetricsConfirm = false
+    @State private var copiedSummary = false
+
     private var root: URL { PersistenceConfig.standard.logRoot }
 
     var body: some View {
@@ -332,6 +337,8 @@ private struct DataSettingsPage: View {
             }
             .settingsCard()
 
+            usageCard
+
             VStack(alignment: .leading, spacing: MangoTheme.Spacing.space3) {
                 SettingsCardHeader(title: "说明", detail: nil)
                 VStack(alignment: .leading, spacing: MangoTheme.Spacing.space1) {
@@ -342,7 +349,157 @@ private struct DataSettingsPage: View {
             }
             .settingsCard()
         }
-        .task { refresh() }
+        .task {
+            refresh()
+            await loadMetrics()
+        }
+    }
+
+    /// P6.3 §5.3：使用情况（仅本机）卡片
+    private var usageCard: some View {
+        VStack(alignment: .leading, spacing: MangoTheme.Spacing.space3) {
+            HStack(alignment: .firstTextBaseline) {
+                SettingsCardHeader(title: "使用情况（仅本机）",
+                                   detail: "近 7 天；没有样本时显示「暂无样本」，不用 0 造成误解。")
+                Spacer()
+                Button(copiedSummary ? "已复制" : "复制摘要") { copyMetricsSummary() }
+                    .fixedSize()
+                    .disabled(summary == nil)
+                Button("清空统计") { showClearMetricsConfirm = true }
+                    .fixedSize()
+                    .tint(MangoTheme.danger)
+                    .disabled(metricsEventCount == 0)
+            }
+            MangoDivider()
+            if let summary {
+                signalRow("输入成功转成画布", value: ratioText(summary.inputToCanvas),
+                          detail: "成功生成画布次数 / 输入条提交次数；取消或失败计入分母")
+                MangoDivider()
+                signalRow("生成后 7 天内继续人工编辑", value: ratioText(summary.continuedEditing),
+                          detail: "生成画布里，7 天内出现人工编辑的占比")
+                MangoDivider()
+                signalRow("多轮修改任务完成", value: ratioText(summary.multiTurnCompletion),
+                          detail: "同一画布第 2 轮起的 Agent 修改中，最后一轮完成且 24h 内未被撤销的占比")
+                MangoDivider()
+                signalRow("检索后跳转到来源", value: ratioText(summary.searchToResult),
+                          detail: "至少点开过一次结果 / 引用的搜索或提问会话占比")
+                MangoDivider()
+                signalRow("本周被重新打开的画布", value: weeklyText(summary.weeklyReopened),
+                          detail: "本周（ISO 周）打开过的、创建早于本周的画布数")
+            } else {
+                Text("统计中…")
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.textSecondary)
+            }
+            MangoDivider()
+            Text("只存本机 `~/.mangoy/metrics/events.jsonl`；不记录问题正文与口令，不联网。")
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textTertiary)
+                .textSelection(.enabled)
+        }
+        .settingsCard()
+        .confirmationDialog("清空本地使用统计？", isPresented: $showClearMetricsConfirm) {
+            Button("清空统计", role: .destructive) {
+                Task { await clearMetrics() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("只清空 ~/.mangoy/metrics/events.jsonl，不影响画布、标签与对话记录。")
+        }
+    }
+
+    private func signalRow(_ title: String, value: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(MangoType.section)
+                    .foregroundStyle(MangoTheme.textPrimary)
+                Spacer(minLength: 12)
+                Text(value)
+                    .font(MangoType.mono(12))
+                    .foregroundStyle(MangoTheme.textSecondary)
+                    .monospacedDigit()
+            }
+            Text(detail)
+                .font(MangoType.meta)
+                .foregroundStyle(MangoTheme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func ratioText(_ ratio: MetricsSummary.Ratio) -> String {
+        guard let value = ratio.value else { return "暂无样本" }
+        return String(format: "%.0f%%（%d/%d）", value * 100, ratio.numerator, ratio.denominator)
+    }
+
+    private func weeklyText(_ count: Int) -> String {
+        metricsEventCount == 0 ? "暂无样本" : "\(count) 张"
+    }
+
+    private func copyMetricsSummary() {
+        guard let summary else { return }
+        let text = [
+            "MangoY 使用情况（仅本机，近 7 天）",
+            "输入成功转成画布：\(ratioText(summary.inputToCanvas))",
+            "生成后 7 天内继续人工编辑：\(ratioText(summary.continuedEditing))",
+            "多轮修改任务完成：\(ratioText(summary.multiTurnCompletion))",
+            "检索后跳转到来源：\(ratioText(summary.searchToResult))",
+            "本周被重新打开的画布：\(weeklyText(summary.weeklyReopened))",
+        ].joined(separator: "\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        copiedSummary = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            copiedSummary = false
+        }
+    }
+
+    private func loadMetrics() async {
+        let metrics = MetricsStore()
+        let events = await metrics.all()
+        metricsEventCount = events.count
+        let traceStore = AgentTraceStore(root: PersistenceConfig.standard.logRoot)
+        var humanEdits: [MetricHumanEdit] = []
+        var undos: [MetricUndo] = []
+        var agentTurns: [MetricAgentTurn] = []
+        var createdAt: [String: Date] = [:]
+        for canvas in model.store.canvases(includingArchived: true) {
+            let raw = canvas.id.raw.uuidString
+            createdAt[raw] = canvas.createdAt
+            for event in model.store.events(of: canvas.id) {
+                if event.origin == .human, isHumanEdit(event.op) {
+                    humanEdits.append(MetricHumanEdit(canvasID: raw, at: event.ts))
+                }
+                if case .undo = event.op {
+                    undos.append(MetricUndo(canvasID: raw, at: event.ts))
+                }
+            }
+            for run in traceStore.runs(for: canvas.id) {
+                agentTurns.append(MetricAgentTurn(canvasID: raw, at: run.startedAt,
+                                                  done: run.outcome == .done))
+            }
+        }
+        summary = MetricsCalculator.summary(events: events,
+                                            humanEdits: humanEdits,
+                                            agentTurns: agentTurns,
+                                            undos: undos,
+                                            canvasCreatedAt: createdAt)
+    }
+
+    private func clearMetrics() async {
+        await MetricsStore().clear()
+        await loadMetrics()
+    }
+
+    private func isHumanEdit(_ op: EventOp) -> Bool {
+        switch op {
+        case .blockAdd, .blockTitle, .blockText, .blockStyle, .blockFrames, .blockZ,
+             .blockDelete, .blockGroup, .relationAdd, .relationDelete:
+            return true
+        default:
+            return false
+        }
     }
 
     private var statsText: String {
