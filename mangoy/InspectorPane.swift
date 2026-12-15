@@ -70,6 +70,13 @@ struct InspectorPane: View {
             Text("≈ ¥\(String(format: "%.3f", session.costYuan))" + (session.usage.cachedPromptTokens > 0 ? " · 缓存命中 \(session.usage.cachedPromptTokens)" : ""))
                 .font(.system(size: 10).monospacedDigit())
                 .foregroundStyle(.tertiary)
+            // P3 §6.3：对话没存下来不只在 debug 日志里说
+            if let error = session.traceWriteError {
+                Text(error)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -126,8 +133,25 @@ private struct TurnView: View {
                             .background(Capsule().fill(badgeColor.opacity(0.12)))
                     }
                     undoFooter
+                    retryFooter
                 }
             }
+        }
+    }
+
+    /// P3 §6.2：失败 / 取消 / 异常退出的轮次可以同句重发（新的一轮、新 cs，不复活旧轮）
+    @ViewBuilder
+    private var retryFooter: some View {
+        if let input = turn.input?.summary, !input.isEmpty,
+           let outcome = turn.outcome,
+           outcome == .failed || outcome == .cancelled || outcome == .interrupted {
+            Button("重发这一句") {
+                session.run(input, model: model)
+            }
+            .buttonStyle(.borderless)
+            .font(.system(size: 10))
+            .foregroundStyle(Color.accentColor)
+            .disabled(session.isRunning)
         }
     }
 
@@ -148,7 +172,7 @@ private struct TurnView: View {
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(Color.accentColor)
-                    .disabled(session.isRunning)
+                    .disabled(session.isRunning || model.agentRunning)
                 } else {
                     Text("\(turn.actionCount) 个动作")
                 }

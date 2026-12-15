@@ -79,6 +79,23 @@ struct RootView: View {
                 }
             }
         }
+        // P3 §6.3：落盘失败常驻黄条（不再闪 3 秒就消失）；下次写成功自动收掉
+        .overlay(alignment: .top) {
+            if let warning = model.persistenceWarning {
+                Text("改动还没写进磁盘：\(warning)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.orange.opacity(0.35), lineWidth: 0.5))
+                    .padding(.top, 10)
+                    .frame(maxWidth: 720)
+                    .allowsHitTesting(false)
+            }
+        }
         .overlay(alignment: .bottom) {
             Text(model.noticeMessage ?? " ")
                 .font(.system(size: 11))

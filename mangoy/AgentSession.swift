@@ -42,6 +42,12 @@ final class AgentSession: ObservableObject {
         var errorDescription: String? { message }
     }
 
+    /// 失败/取消后回填输入条的原句（P3 §6.2）：每次一个新 id，视图才能分清"又是一次失败"
+    struct RefillRequest: Identifiable, Equatable {
+        let id = UUID()
+        let text: String
+    }
+
     // MARK: - 状态（右栏只读它）
 
     @Published private(set) var phase: Phase = .idle
@@ -57,6 +63,8 @@ final class AgentSession: ObservableObject {
     @Published private(set) var isEditing = false
     /// 对话写盘失败（P3 §6.3）：不丢内存右栏，但要说出来
     @Published private(set) var traceWriteError: String?
+    /// 失败/取消的一轮：把原句交回输入条（输入条为空时才用）
+    @Published private(set) var refill: RefillRequest?
 
     /// 两个 chip 的选择写 UserDefaults（doc 里写 `app_state`，P2 还没有这张表）
     @Published var model: DeepSeekClient.Model {
@@ -247,6 +255,7 @@ final class AgentSession: ObservableObject {
         let parsed = InputParser.parse(raw, context: context)
 
         phase = .running
+        workspace.agentRunning = true
         usage = .zero
         costYuan = 0
         elapsed = 0
@@ -296,7 +305,7 @@ final class AgentSession: ObservableObject {
     // MARK: - 流水线
 
     private func execute(_ input: AgentInput, workspace: WorkspaceModel) async {
-        defer { task = nil }
+        defer { task = nil; workspace.agentRunning = false }
         let run = RunPlan(model: model.rawValue, thinking: thinking, turnID: runID)
         do {
             let key = try key()
@@ -472,7 +481,7 @@ final class AgentSession: ObservableObject {
     /// 画布落块后再来一句：一个 op 一次校验、立刻写进**同一条 ChangeSet**，量高后回喂。
     /// 三类终止：`done` / 超预算（留下已做的）/ 失败或取消（`undo(target:)` 整轮回滚）。
     private func executeEdit(_ parsed: ParsedInput, workspace: WorkspaceModel) async {
-        defer { task = nil }
+        defer { task = nil; workspace.agentRunning = false }
         Self.debugLog("edit start: \(parsed.instruction.prefix(40))")
         let run = RunPlan(model: model.rawValue, thinking: thinking, turnID: runID)
         var changeSet: UUID?
@@ -1163,6 +1172,12 @@ final class AgentSession: ObservableObject {
                            seconds: Date().timeIntervalSince(startedAt), entries: trace,
                            changeSetID: runChangeSet, outcome: runOutcome,
                            question: runQuestion, model: model.rawValue)
+        // P3 §6.2：失败/取消 → 原句交回输入条（用户不必重打）；成功类收掉旧回填
+        if (runOutcome == .failed || runOutcome == .cancelled), !runInput.isEmpty {
+            refill = RefillRequest(text: runInput)
+        } else if runOutcome == .done || runOutcome == .asked || runOutcome == .overBudget {
+            refill = nil
+        }
         do {
             try traceStore.append(run, canvas: canvas)
             // 跑一半切去别的画布：这一轮属于 activeCanvas，不能塞进当前显示画布的历史

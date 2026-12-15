@@ -34,10 +34,10 @@ struct MangoYApp: App {
             CommandGroup(replacing: .undoRedo) {
                 Button("撤销") { model.undo() }
                     .keyboardShortcut("z", modifiers: .command)
-                    .disabled(!model.canUndo || model.editingBlock != nil)
+                    .disabled(!model.canUndo || model.editingBlock != nil || model.agentRunning)
                 Button("重做") { model.redo() }
                     .keyboardShortcut("z", modifiers: [.command, .shift])
-                    .disabled(!model.canRedo || model.editingBlock != nil)
+                    .disabled(!model.canRedo || model.editingBlock != nil || model.agentRunning)
             }
             // ⌘N 被系统「New」占着（它会开新窗口，我们不支持多窗口），整组换掉
             CommandGroup(replacing: .newItem) {

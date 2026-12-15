@@ -56,6 +56,14 @@ struct AgentInputBar: View {
         .onChange(of: model.selectedCanvas) { _, _ in
             text = ""
         }
+        // P3 §6.2：一轮失败/取消后，输入条为空就把原句填回来（用户新打了字就不覆盖）
+        .onChange(of: session.refill?.id) { _, _ in
+            guard let refill = session.refill else { return }
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                text = refill.text
+                focused = true
+            }
+        }
         .fileImporter(isPresented: $showFilePicker,
                       allowedContentTypes: [.plainText, .text],
                       allowsMultipleSelection: false) { result in
@@ -140,6 +148,10 @@ struct AgentInputBar: View {
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+            Text("画布暂时只读")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .fixedSize()
             Spacer(minLength: 8)
             Button("停止") { session.cancel() }
                 .buttonStyle(.borderless)

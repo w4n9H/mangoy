@@ -38,6 +38,10 @@ final class WorkspaceModel: ObservableObject {
     @Published var viewport: CGSize = .zero
     /// 首次进入画布时自动"适应内容"一次（2400×1600 在 100% 下塞不进任何窗口）
     var needsInitialFit = true
+    /// P3 §4.4：一轮 Agent 正在改画布 → 画布只读（平移/缩放/选中仍可用）
+    @Published var agentRunning = false
+    /// P3 §6.3：写盘失败常驻警示（不再 3 秒闪完就消失）；下次写成功自动清掉
+    @Published private(set) var persistenceWarning: String?
     init(store: CanvasStore = CanvasStore()) {
         self.store = store
         // PRD 03：默认进入最近编辑的画布，而不是空白首页。
@@ -59,6 +63,7 @@ final class WorkspaceModel: ObservableObject {
         } else if let error = store.lastPersistenceError {
             self.errorMessage = error
         }
+        self.persistenceWarning = store.lastPersistenceError
     }
 
     // MARK: - 读
@@ -160,22 +165,26 @@ final class WorkspaceModel: ObservableObject {
         centerContent()
     }
 
-    /// 缩放 < 60% 时块进只读预览（小块里的文本光标定位不可用，见 P0 风险表）
-    var canEdit: Bool { zoom >= 0.6 }
+    /// 缩放 < 60% 时块进只读预览（小块里的文本光标定位不可用，见 P0 风险表）；
+    /// 一轮 Agent 在跑时也冻结（单写者：保证它那条 cs 始终在撤销栈顶，失败才一定撤得回）
+    var canEdit: Bool { zoom >= 0.6 && !agentRunning }
 
     // MARK: - 写（全部落到命令层）
 
     @discardableResult
     func apply(_ command: CanvasCommand) -> UUID? {
+        if agentRunning {
+            flash("它正在改画布，等这一轮结束（可点停止）")
+            return nil
+        }
         do {
             let result = try store.apply(command)
             revision += 1
             // 提示不能丢：块数到 180、正文被截断、尺寸被夹都靠它说话
             if let notice = result.notices.first {
                 flash(notice.description)
-            } else if store.lastPersistenceError != nil {
-                flash(store.lastPersistenceError ?? "")
             }
+            syncPersistence()
             return result.newID
         } catch let error as CommandError {
             errorMessage = error.description
@@ -184,6 +193,11 @@ final class WorkspaceModel: ObservableObject {
             errorMessage = "\(error)"
             return nil
         }
+    }
+
+    /// 把 store 的落盘结论同步成常驻警示（成功一次就自动消失）
+    func syncPersistence() {
+        persistenceWarning = store.lastPersistenceError
     }
 
     // MARK: - 一次性提示（3 秒自动消失，不打断操作）
@@ -205,6 +219,7 @@ final class WorkspaceModel: ObservableObject {
             let result = try store.applyTurn(origin: origin, intent: intent, build)
             revision += 1
             if let notice = result.notices.first { flash(notice.description) }
+            syncPersistence()
             return result
         } catch let error as CommandError {
             errorMessage = error.description
@@ -224,6 +239,7 @@ final class WorkspaceModel: ObservableObject {
             let result = try store.continueTurn(changeSet, canvasID: canvas,
                                                 origin: origin, intent: intent, build)
             if result != nil { revision += 1 }
+            syncPersistence()
             return result != nil
         } catch let error as CommandError {
             errorMessage = error.description
@@ -254,6 +270,7 @@ final class WorkspaceModel: ObservableObject {
             editingBlock = nil
             selection = selection.filter { store.block($0) != nil }
             atBoundary = false
+            syncPersistence()
             return true
         } catch {
             errorMessage = "\(error)"
@@ -582,13 +599,13 @@ final class WorkspaceModel: ObservableObject {
     // MARK: - 撤销 / 重做
 
     func undo() {
-        guard let canvas else { return }
+        guard let canvas, !agentRunning else { return }
         _ = try? store.undo(canvas.id)
         finishHistoryStep()
     }
 
     func redo() {
-        guard let canvas else { return }
+        guard let canvas, !agentRunning else { return }
         _ = try? store.redo(canvas.id)
         finishHistoryStep()
     }
@@ -598,10 +615,11 @@ final class WorkspaceModel: ObservableObject {
         editingBlock = nil
         selection = selection.filter { store.block($0) != nil }
         atBoundary = false
+        syncPersistence()
     }
 
-    var canUndo: Bool { selectedCanvas.map { store.canUndo($0) } ?? false }
-    var canRedo: Bool { selectedCanvas.map { store.canRedo($0) } ?? false }
+    var canUndo: Bool { !agentRunning && (selectedCanvas.map { store.canUndo($0) } ?? false) }
+    var canRedo: Bool { !agentRunning && (selectedCanvas.map { store.canRedo($0) } ?? false) }
 
     // MARK: - 关系
 
