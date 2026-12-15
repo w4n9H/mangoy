@@ -77,6 +77,7 @@ struct RootView: View {
             model.didChangeRevision()
         }
         .task {
+            #if DEBUG
             // P4.4 走查口子：`MANGOY_MODE=graph` 启动即进图谱面（`MANGOY_GRAPH_SELECT=1` 再选中第一个节点）
             if let raw = ProcessInfo.processInfo.environment["MANGOY_MODE"],
                let next = WorkspaceMode(rawValue: raw) {
@@ -133,6 +134,7 @@ struct RootView: View {
                     model.openSearchHit()
                 }
             }
+            #endif
         }
         // P3 §6.3：落盘失败常驻黄条（不再闪 3 秒就消失）；下次写成功自动收掉
         .overlay(alignment: .top) {
