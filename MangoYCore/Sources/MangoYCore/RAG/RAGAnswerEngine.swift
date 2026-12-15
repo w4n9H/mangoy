@@ -14,12 +14,14 @@ public struct RAGAnswerEngine: Sendable {
         question: String,
         scope: AskScope = AskScope(),
         in store: CanvasStore,
-        completer: TextCompleter
+        completer: TextCompleter,
+        onPhase: (@MainActor (RAGPhase) -> Void)? = nil
     ) async throws -> RAGAnswer {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 2000 else {
             throw RAGError.emptyQuestion
         }
+        onPhase?(.retrieving)
 
         let retrieval = Retriever.retrieve(question: trimmed, scope: scope, config: config, in: store)
         let scopeSummary = retrieval.scopeSummary
@@ -58,6 +60,7 @@ public struct RAGAnswerEngine: Sendable {
         }
 
         let evidence = buildEvidence(from: gateResult.kept)
+        onPhase?(.answering)
         let messages = [
             ChatMessage(role: .system, content: RAGPrompts.answerSystem),
             ChatMessage(role: .user, content: RAGPrompts.answerUser(

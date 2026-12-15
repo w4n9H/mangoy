@@ -10,7 +10,12 @@ struct SearchPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            searchBar
+            tabSwitcher
+            if model.searchTab == .search {
+                searchBar
+            } else {
+                askBar
+            }
             scopeBar
             Divider()
             content
@@ -18,7 +23,9 @@ struct SearchPane: View {
         .background(Color(nsColor: .textBackgroundColor))
         .onAppear { queryFocused = true }
         .onChange(of: model.searchFocusToken) { _, _ in queryFocused = true }
+        .onChange(of: model.searchTab) { _, _ in queryFocused = true }
         .onMoveCommand { direction in
+            guard model.searchTab == .search else { return }
             switch direction {
             case .up: model.moveSearchCursor(-1)
             case .down: model.moveSearchCursor(1)
@@ -26,7 +33,14 @@ struct SearchPane: View {
             }
         }
         .onExitCommand {
-            if model.searchQuery.isEmpty {
+            if model.searchTab == .ask {
+                if model.askQuestion.isEmpty {
+                    model.setMode(.canvas)
+                } else {
+                    model.askQuestion = ""
+                    model.resetAsk()
+                }
+            } else if model.searchQuery.isEmpty {
                 model.setMode(.canvas)
             } else {
                 model.searchQuery = ""
@@ -36,6 +50,34 @@ struct SearchPane: View {
     }
 
     // MARK: - 顶部
+
+    private var tabSwitcher: some View {
+        HStack(spacing: 2) {
+            ForEach(SearchTab.allCases) { tab in
+                let active = model.searchTab == tab
+                Button {
+                    model.searchTab = tab
+                } label: {
+                    Text(tab.label)
+                        .font(.system(size: 11, weight: active ? .semibold : .regular))
+                        .foregroundStyle(active ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule().fill(active ? Color.accentColor.opacity(0.16) : Color.clear)
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(tab == .search ? "按关键词搜索画布与块" : "向库里提问，回答只依据库内内容")
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(Color.primary.opacity(0.055)))
+        .padding(.top, 12)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
     private var searchBar: some View {
         HStack(spacing: 7) {
@@ -66,7 +108,61 @@ struct SearchPane: View {
         .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.1)))
         .padding(.horizontal, 16)
-        .padding(.top, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+    }
+
+    private var askBar: some View {
+        let canSubmit = !model.askQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !model.isAskInProgress
+        return HStack(alignment: .bottom, spacing: 7) {
+            Image(systemName: "text.magnifyingglass")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 3)
+            TextField("问这个库：例如“我写过哪些关于证据回链的原则？”",
+                      text: $model.askQuestion, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .lineLimit(1...4)
+                .focused($queryFocused)
+                .disabled(model.isAskInProgress)
+                .onKeyPress { press in
+                    guard press.key == .return else { return .ignored }
+                    if press.modifiers.contains(.command) {
+                        model.submitAsk()
+                        return .handled
+                    }
+                    return .ignored
+                }
+            if !model.askQuestion.isEmpty && !model.isAskInProgress {
+                Button {
+                    model.askQuestion = ""
+                    model.resetAsk()
+                } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 11))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.tertiary)
+                .help("清空提问（Esc）")
+                .padding(.bottom, 2)
+            }
+            Button {
+                model.submitAsk()
+            } label: {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(canSubmit ? Color.accentColor : Color.secondary.opacity(0.35))
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSubmit)
+            .help("提交提问（⌘↵）")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.1)))
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
         .padding(.bottom, 8)
     }
 
@@ -120,15 +216,22 @@ struct SearchPane: View {
     private var content: some View {
         if case .broken(let reason) = model.searchStatus {
             brokenView(reason)
+        } else if model.searchTab == .ask {
+            AskResultView()
         } else {
-            let keyword = model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-            if keyword.isEmpty {
-                introView
-            } else if model.searchHits.isEmpty {
-                noResultView(keyword)
-            } else {
-                resultList
-            }
+            searchContent
+        }
+    }
+
+    @ViewBuilder
+    private var searchContent: some View {
+        let keyword = model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if keyword.isEmpty {
+            introView
+        } else if model.searchHits.isEmpty {
+            noResultView(keyword)
+        } else {
+            resultList
         }
     }
 

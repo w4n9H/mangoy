@@ -115,6 +115,12 @@ public struct GateSummary: Hashable, Sendable {
     }
 }
 
+/// P5.1b：提问进度阶段（UI 两行进度文案：召回+筛选 / 整理回答）。
+public enum RAGPhase: Sendable, Equatable {
+    case retrieving
+    case answering
+}
+
 public enum RAGVerdict: String, Sendable {
     case answered
     case refused

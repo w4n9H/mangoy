@@ -15,6 +15,7 @@ enum Walkthrough {
 
 struct RootView: View {
     @EnvironmentObject private var model: WorkspaceModel
+    @Environment(\.openSettings) private var openSettings
     /// Agent 会话挂在根上：输入条（画布底部）与右栏步骤条看的是同一份状态
     @StateObject private var session = AgentSession(secrets: AgentSession.secretsForLaunch())
 
@@ -133,6 +134,29 @@ struct RootView: View {
                     try? await Task.sleep(for: .seconds(1))
                     model.openSearchHit()
                 }
+            }
+            // P5.1b 走查口子：`MANGOY_ASK="问题"` 启动即进搜索面「提问」页签并提交；
+            // `MANGOY_ASK_TAB_ONLY=1` 只切到提问页签不提交（验空态）
+            if let question = ProcessInfo.processInfo.environment["MANGOY_ASK"], !question.isEmpty {
+                let seen = Walkthrough.claim("ask:" + question)
+                guard !seen else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                model.setMode(.search)
+                model.searchTab = .ask
+                if ProcessInfo.processInfo.environment["MANGOY_ASK_ARCHIVED"] == "1" {
+                    model.setSearchIncludeArchived(true)
+                }
+                model.askQuestion = question
+                if ProcessInfo.processInfo.environment["MANGOY_ASK_TAB_ONLY"] != "1" {
+                    model.submitAsk()
+                }
+            }
+            // P5.1b 走查口子：`MANGOY_SETTINGS_CATEGORY=rag` 启动后自动打开设置窗（配合上面的分类初值）
+            if let category = ProcessInfo.processInfo.environment["MANGOY_SETTINGS_CATEGORY"], !category.isEmpty {
+                let seen = Walkthrough.claim("settings:" + category)
+                guard !seen else { return }
+                try? await Task.sleep(for: .milliseconds(700))
+                openSettings()
             }
             #endif
         }

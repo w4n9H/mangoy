@@ -13,6 +13,7 @@ public struct RAGConfig: Codable, Hashable, Sendable {
     // 检索（§3.1）
     public var recallLimit: Int
     public var perCanvasLimit: Int
+    /// 预留字段：原 P5.1c（内置语义召回）已冻结，UI 不暴露、引擎不消费；保留只为配置兼容。
     public var semanticRecallEnabled: Bool
 
     // 相关性筛选（§3.2）
@@ -88,8 +89,16 @@ public struct RAGConfig: Codable, Hashable, Sendable {
 }
 
 public struct RAGConfigStore: Sendable {
-    public static let defaultURL: URL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".mangoy/rag/config.json")
+    /// `~/.mangoy/rag/config.json`；与事件流/投影同一根目录，`MANGOY_HOME` 可整体改道。
+    public static var defaultURL: URL {
+        let root: URL
+        if let override = ProcessInfo.processInfo.environment["MANGOY_HOME"], !override.isEmpty {
+            root = URL(fileURLWithPath: (override as NSString).expandingTildeInPath, isDirectory: true)
+        } else {
+            root = EventLog.defaultRoot
+        }
+        return root.appendingPathComponent("rag/config.json")
+    }
 
     public let url: URL
 

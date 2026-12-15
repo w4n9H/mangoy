@@ -17,7 +17,7 @@ import MangoYCore
 struct SettingsView: View {
     /// 非可选：`List` 的可选 selection 会在「再点一次当前行」时被置 nil（空态），
     /// 而设置窗永远得有一页 —— 所以在这里把 nil 吃掉，不让它透传。
-    @State private var category: SettingsCategory = .general
+    @State private var category: SettingsCategory = SettingsCategory.initial
 
     var body: some View {
         HStack(spacing: 0) {
@@ -37,6 +37,7 @@ struct SettingsView: View {
                     switch category {
                     case .general: GeneralSettingsPage()
                     case .model: AgentSettingsPage()
+                    case .rag: RAGSettingsPage()
                     case .data: DataSettingsPage()
                     case .about: AboutSettingsPage()
                     }
@@ -62,15 +63,27 @@ struct SettingsView: View {
 // MARK: - 分类
 
 enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
-    case general, model, data, about
+    case general, model, rag, data, about
 
     var id: String { rawValue }
+
+    /// DEBUG 走查口子：`MANGOY_SETTINGS_CATEGORY=rag` 启动即停在该分类页（仅截图/手测用）
+    static var initial: SettingsCategory {
+        #if DEBUG
+        if let raw = ProcessInfo.processInfo.environment["MANGOY_SETTINGS_CATEGORY"],
+           let picked = SettingsCategory(rawValue: raw) {
+            return picked
+        }
+        #endif
+        return .general
+    }
 
     /// 用**线条字形**不用 `.fill`：这一列是导航，实心图标会在选中行里和胶囊底抢注意力。
     var icon: String {
         switch self {
         case .general: "slider.horizontal.3"
         case .model: "cpu"
+        case .rag: "text.magnifyingglass"
         case .data: "externaldrive"
         case .about: "info.circle"
         }
@@ -80,6 +93,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .general: "通用"
         case .model: "模型"
+        case .rag: "库内问答"
         case .data: "数据"
         case .about: "关于"
         }

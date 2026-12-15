@@ -331,7 +331,11 @@ final class RAGTests: XCTestCase {
         let url = root.appendingPathComponent("rag/config.json")
         let store = RAGConfigStore(url: url)
 
-        XCTAssertTrue(RAGConfigStore.defaultURL.path.hasSuffix("/.mangoy/rag/config.json"))
+        if let override = ProcessInfo.processInfo.environment["MANGOY_HOME"], !override.isEmpty {
+            XCTAssertTrue(RAGConfigStore.defaultURL.path.hasSuffix("/rag/config.json"))
+        } else {
+            XCTAssertTrue(RAGConfigStore.defaultURL.path.hasSuffix("/.mangoy/rag/config.json"))
+        }
         XCTAssertEqual(store.load(), .default, "文件缺失回默认")
 
         let custom = RAGConfig(
@@ -1051,6 +1055,36 @@ final class RAGTests: XCTestCase {
         XCTAssertTrue(user.contains("[1] 画布：约束"))
         XCTAssertTrue(user.contains("回链证据正文"))
         XCTAssertTrue(user.contains("回链"))
+    }
+
+    // MARK: - P5.1b 进度回调（UI 两段进度）
+
+    func testPhaseCallbackReportsRetrievingThenAnswering() async throws {
+        let rig = try makeRig()
+        defer { try? FileManager.default.removeItem(at: rig.root) }
+        let canvas = try TestRig.canvas(rig.store, title: "进度")
+        _ = try block(rig.store, canvas: canvas, text: "回链进度内容")
+        try prepare(rig)
+
+        var hitPhases: [RAGPhase] = []
+        let answered = FakeCompleter([
+            gateReply([(1, true, 9)]),
+            success(answerJSON(answer: "结论[1]"))
+        ])
+        _ = try await RAGAnswerEngine(config: .default)
+            .answer(question: "回链", in: rig.store, completer: answered) { phase in
+                hitPhases.append(phase)
+            }
+        XCTAssertEqual(hitPhases, [.retrieving, .answering], "进回答前先报 answering")
+
+        var missPhases: [RAGPhase] = []
+        let noHit = FakeCompleter([])
+        _ = try await RAGAnswerEngine(config: .default)
+            .answer(question: "海洋 台风", in: rig.store, completer: noHit) { phase in
+                missPhases.append(phase)
+            }
+        XCTAssertEqual(missPhases, [.retrieving], "零命中只有 retrieving，不会报 answering")
+        XCTAssertEqual(noHit.completerCalls.count, 0)
     }
 }
 

@@ -1,9 +1,9 @@
 # P5 库内问答与能力开放：micro rag agent + 本地端口（设计稿）
 
 > 状态：**草案 v1 · 2026-12-15**。前置：P4 已交付（tag `0.0.4`，门禁 317 绿，`P4-functional-design.md` §13）。
-> 输入：`P0-functional-design.md` §3 的 D5（FTS5 已立；micro rag agent 与向量检索放 P5.1；**不引外部 embedding、不引本地 Qwen**，向量召回只试系统内置 `NLEmbedding`、探测可用才开）与 D7（默认关、只听 `127.0.0.1`、每次开启一次性 token、默认只读、写能力单开、调用记录）+ §4 的 P5 / P6 行（P5 = 库内问答 + 能力开放，内部 P5.1 / P5.2 两个出口；P6 = 打磨与指标）。
+> 输入：`P0-functional-design.md` §3 的 D5（FTS5 已立；micro rag agent 放 P5.1；**不引外部 embedding、不引本地 Qwen**；原计划试系统内置 `NLEmbedding` 的 P5.1c 已于 2026-12-15 冻结，纯 FTS + LLM 筛选路线够用，见 §11）与 D7（默认关、只听 `127.0.0.1`、每次开启一次性 token、默认只读、写能力单开、调用记录）+ §4 的 P5 / P6 行（P5 = 库内问答 + 能力开放，内部 P5.1 / P5.2 两个出口；P6 = 打磨与指标）。
 > 这一页只回答一件事：**库里的东西，除了人翻，能不能直接问；同一套答案，能不能让本机其他应用拿到。**
-> P5.1 的检索主路 = **FTS5 召回候选 → LLM 相关性筛选（借鉴 `autocoder-nano` 的 `doc_filter.py`：`yes/no` + 0–10 分、阈值 6）→ 带引用的回答 / 明说拒答**；内置 `NLEmbedding` 只作可选候选来源。
+> P5.1 的检索主路 = **FTS5 OR 召回候选 → LLM 相关性筛选（借鉴 `autocoder-nano` 的 `doc_filter.py`：`yes/no` + 0–10 分、阈值 6）→ 带引用的回答 / 明说拒答**；纯关键词检索，内置语义召回已冻结。
 > 不改 D1（事件流是唯一真相）：问答**不写画布事件流、不写 `agent-trace.jsonl`**；只有 P5.2 的写入开关（若拍板）走既有 `CanvasCommand` → `ChangeSet`。
 
 ---
@@ -25,7 +25,7 @@
 - 把回答自动写成新画布 / 新块 / 自动建 `CanvasLink`：不做。回答是临时只读视图，只提供「复制回答」与「点回来源块」。
 - 外部 embedding API（如火山 Ark / Doubao 等）：**不考虑**；外部 embedding 多一个 key、多一份外发数据，P5 不引入（§9 #1）。
 - 本地小模型（Qwen 等）部署、完全离线模型：P0 D5 的待拍板项，本轮不引入（§9 #2）。
-- 向量召回只试系统内置 `NLEmbedding`（不花钱、不联网、不增依赖），且只当候选来源、不直接决定回答（§3.1、§9 #1）。
+- 内置语义召回（`NLEmbedding` / 向量表 / 混合召回，原 P5.1c）：**已冻结**（2026-12-15，§11）。纯 FTS OR 召回 + LLM 相关性筛选已够用；不引任何向量依赖、不维护 `block_vectors`。若以后"同义改写搜不到"成为真实痛点，优先评估用同一个 LLM 做查询扩词（仍零本地依赖），而不是重启向量索引。
 - 局域网 / 公网 / 远程鉴权 / HTTPS / mDNS 发现：D7 与 PRD 明确不做。
 - MCP / 工具协议 / SSE 流式 / 跨域：本轮只 HTTP JSON（§9 #5）。
 - 外部写入的改 / 删：若做写能力，只支持**追加一个文本块**（§9 #6）。
@@ -62,7 +62,7 @@
 | **C. 没有"无依据就拒答"的硬闸** | 目前只有搜索无结果的文案；没有"调用模型前先判空、调用后校验引用、无有效引用即拒答" | 模型一编就是假答案，违反 PRD「没有足够依据时明确说明」 |
 | **D. 没有本地服务** | 没有 HTTP 监听、端口、口令、允许读取范围、写开关、调用记录 | M2 能力开放整体缺失 |
 | **E. 没有开放服务的配置与记录存储** | `UserDefaults` 只存外观 / 模型 chip；`~/.mangoy` 下没有 `service/` | 端口/范围无处存；调用记录无处写 |
-| **F. 没有内置向量召回** | D5 排到 P5；无 `NLEmbedding` 探测、无向量表与增量维护 | 只有关键词召回；内置语义召回作为 P5.1c 试验项，探测可用才开 |
+| **F. 没有内置向量召回（已冻结）** | 原计划 P5.1c 试 `NLEmbedding`；2026-12-15 判定纯 LLM 路线够用，冻结为 backlog：不做探测、不建向量表、不维护增量 | 检索 = 纯关键词（FTS OR + bm25）；跨词召回靠 OR 宽召回 + LLM 裁判把关；重启条件见 §11 |
 | **G. 没有候选相关性筛选** | P4 搜索命中的块全部平铺给用户；没有"这段到底能不能回答这个问题"的判定 | 关键词重合的无关块会混进回答 prompt，稀释拒答；需要一层 LLM 相关性裁判（借用 `autocoder-nano` 的 `doc_filter.py` 思路，见 §3.2） |
 
 ---
@@ -71,7 +71,7 @@
 
 **出口（P5.1 门禁）**：拒答用例必须拒答；每条结论可点回来源块；问答不写画布事件流。
 
-### 3.1 检索：FTS 召回候选池，内置语义召回可试
+### 3.1 检索：FTS OR 召回候选池（纯关键词；语义召回已冻结）
 
 - Core 新增目录 `MangoYCore/Sources/MangoYCore/RAG/`。检索**读投影**（`CanvasStore.search*` / `SearchIndex`），不读事件流——和 P4 搜索同一条链。
 - **范围模型**（应用内与外部共用）：
@@ -91,12 +91,12 @@ public struct AskScope: Hashable, Sendable {
 - **召回口径**：与 P4 搜索**同切词、相反组合**——P4 搜索是精准清单用 token **AND**；RAG 召回要宽，用 token **OR** 组 `MATCH`，`bm25` 排序；候选池上限 `recallLimit`（默认 24，可在设置页调，§3.4）、**每张画布最多 `perCanvasLimit` 块**（默认 4，防刷屏）；默认排除归档。范围不足时按排序补齐。不足两字的查询走 P4 既有的 LIKE 回退。候选池全部交给 §3.2 的相关性筛选，**不直接进回答 prompt**。
 - **块就是检索单元**：P1 的块天然有界、自足（文本 / 网页摘要 / 文档摘要 / 分组），不再另切段。进 prompt 时超长正文按 ~1200 字窗口截断（边界对齐句号/换行），原文仍留作 UI 片段。
 - **范围落地**：先由 `AskScope` 算出允许画布集合（`CanvasStore.canvases` + 标签归属；`canvas` 指定时只取一张），召回后在集合内过滤再截断；集合为空直接短路（见 3.3 拒答闸第 2 闸）。
-- **内置语义召回（P5.1c，试用，无外部依赖）**：`EmbeddingProvider` 协议 + `NLEmbeddingProvider`（Apple NaturalLanguage，本机计算、不花钱、不联网、不增 App 体积）。首次提问时**运行时探测**（句向量优先；只有词向量则词向量平均，明确记口径）；不可用 → `embeddingStatus = .unavailable`，检索**退回纯 FTS** 并在提问范围条标注「语义检索不可用 · 按关键词检索」，不挡问答。向量存同一份 `mangoy.db` 的 `block_vectors(block_id PK, model_version, dim, vector BLOB float32)`，与 `blocks_fts` 同事务增删改；模型名/维度/版本记 `search_meta`，不符则重建。召回 = FTS 候选 ∪ 向量近邻，按 RRF（k=60）合并去重、每画布上限不变，**产物只是候选池——能否进回答由 3.2 统一筛选**。
-- 任何召回通道（FTS / 内置向量）都只是候选来源；**是否相关、是否回答、是否拒答由 3.2 相关性筛选与 3.3 引用校验决定**，语义相似度本身不直接产生回答。
+- **内置语义召回（原 P5.1c，2026-12-15 冻结）**：不再实现 `EmbeddingProvider` / `NLEmbeddingProvider`、`block_vectors` 表、RRF 混合召回与设置页开关。理由：FTS OR 宽召回 + 二次 LLM 相关性裁判已能挡住关键词沾边的噪声，语义向量主要只补"同义改写"这一尚未成为痛点的场景，却要引入一整条同步/版本/重建/降级的派生数据链。保留 `RAGConfig.semanticRecallEnabled` 字段作配置兼容（默认 false，UI 不暴露、引擎不消费）；若将来重启，优先做 LLM 查询扩词而非向量索引（§11）。
+- **唯一召回通道 FTS**：召回产物只是候选；**是否相关、是否回答、是否拒答由 3.2 相关性筛选与 3.3 引用校验决定**。
 
 ### 3.2 LLM 相关性筛选（RelevanceGate，借鉴 `autocoder-nano` 的 `doc_filter.py`）
 
-**思路来源**：`autocoder-nano/src/autocoder_nano/rag/doc_filter.py` 对每个候选文档问一次「是否与问题相关」，回复 `yes/no + 0–10` 分，`score >= 阈值`（默认 6）才留进回答。这里**改成一次批量判定、独立一步、可单测**，作为 P5.1 的"证据闸"：召回要宽（OR + 可选语义），过闸要严（挡掉关键词沾边的噪声）；不相关的**不进回答模型**。
+**思路来源**：`autocoder-nano/src/autocoder_nano/rag/doc_filter.py` 对每个候选文档问一次「是否与问题相关」，回复 `yes/no + 0–10` 分，`score >= 阈值`（默认 6）才留进回答。这里**改成一次批量判定、独立一步、可单测**，作为 P5.1 的"证据闸"：召回要宽（OR），过闸要严（挡掉关键词沾边的噪声）；不相关的**不进回答模型**。
 
 ```swift
 public struct GateJudgment: Hashable, Sendable {
@@ -271,7 +271,7 @@ public struct RAGConfig: Codable, Hashable, Sendable {
     // 检索（§3.1）
     public var recallLimit: Int = 24          // 8...50；判官单次最多看 24 条（超出按 bm25 截断送裁）
     public var perCanvasLimit: Int = 4        // 1...10
-    public var semanticRecallEnabled: Bool = false   // 仅内置 NLEmbedding 探测可用时可开（P5.1c）
+    public var semanticRecallEnabled: Bool = false   // 预留字段；原 P5.1c 已冻结，UI 不暴露、引擎不消费
 
     // 相关性筛选（§3.2）
     public var gateEnabled: Bool = true       // 关闭仅调试用：不调裁判，全候选进回答
@@ -299,7 +299,7 @@ public struct RAGConfigStore: Sendable {      // ~/.mangoy/rag/config.json，原
 **设置页「库内问答」**（`SettingsCategory` 加 `.rag`，标题「库内问答」，图标 `text.magnifyingglass`，排在「模型」之后「数据」之前；`RAGSettingsPage.swift` 新文件、需登记 pbxproj；窗 800×400、`ScrollView` + 现有卡片度量）：
 
 1. **模型**：`回答模型` Picker（DeepSeek V4.1 Flash / V4 Pro，默认 Flash）；`相关性筛选模型` Picker（默认 Flash）；`回答思考强度` Picker（关 / 低 / 高 / 最高，默认关）；说明「两者共用已配置的 DeepSeek 密钥；修改后下一次提问生效。」
-2. **检索**：`召回候选数` Stepper 8–50（默认 24）；`单画布候选上限` Stepper 1–10（默认 4）；`启用内置语义召回` Toggle（默认关；**仅探测可用时可开**，不可用时禁用并显示状态行「内置语义检索：不可用 · 按关键词检索」；可用时显示「可用 · N 维」）。
+2. **检索**：`召回候选数` Stepper 8–50（默认 24）；`单画布候选上限` Stepper 1–10（默认 4）；说明「纯关键词召回：问题词以 OR 组合后按 bm25 排序，范围随上方搜索面范围条」。不摆语义召回开关（P5.1c 已冻结）。
 3. **证据**：`最多证据段数` Stepper 1–24（默认 12）；`证据总字数上限` Stepper 1000–20000、步进 500（默认 6000）；说明「按筛选分数从高到低装满为止，放不下的候选不进回答」。
 4. **相关性筛选**：`启用相关性筛选` Toggle（默认开）；`相关性阈值` Stepper 0–10（默认 6；关闭筛选时禁用）；说明「分数 ≥ 阈值且被判相关的候选才进回答；调高更严、更易拒答；关闭后所有候选直接进回答（仅调试用）」；下方一行当前效果「候选池最多 24 段 → 筛选后最多 12 段 / 6000 字进回答」。
 5. **底部**：「恢复默认设置」按钮（回 `RAGConfig.default` 并保存）；小字「配置只存在本机 `~/.mangoy/rag/config.json`，不改动画布事件流。」
@@ -330,7 +330,7 @@ func resetAsk()
 ```
 
 - **结果版式（`AskResultView.swift`，新文件，需登记 pbxproj）**：
-  - 顶部一行小字范围：`在 全部 24 张非归档画布 中检索 · 索引更新于刚刚`（有标签筛选时显示 `标签：…`；内置语义检索不可用/未启用时追加 `· 按关键词检索`；`gateEnabled == false` 时追加 `· 相关性筛选已关闭`）。
+  - 顶部一行小字范围：`在 全部 24 张非归档画布 中检索 · 索引更新于刚刚`（有标签筛选时显示 `标签：…`；固定追加 `· 按关键词检索`；`gateEnabled == false` 时追加 `· 相关性筛选已关闭`）。
   - `answered`：正文（`[n]` 用 `AttributedString` 上色、可点 → `model.jump(to: citation.block, on: citation.canvas)`）；有 `conflicts` 时在正文下加一段淡黄底卡片「来源之间有冲突，未合并」+ 各条引用角标可点；引用列表每条：`[n]` + 画布标题 + 块标题（或正文前 20 字）+ 片段（命中词高亮，复用搜索结果的高亮口径）；有 `source` 时第二行显示「来源：标题 · 域名/路径 · 采集日期」，仅 http(s) 且过 `UrlGuard` 时给「打开来源」按钮（`NSWorkspace.open`）。底部一行 `回答由 <模型显示名> 生成 · 仅依据库内 <m> 段内容 · 相关性筛选 <judged>→<kept> 段` + 「复制回答」（正文 + 引用清单纯文本进 `NSPasteboard`）。
   - `refused`：标题「没有足够依据」+ 固定文案 + 范围与可操作项；有 `nearby` 时显示「找到的相近内容（未生成回答）」最多 3 条（复用搜索结果行样式，可点跳回），并标黄字「以下为原文片段，未生成回答」。
   - `failed`：黄色提示条 + 原因 + 「重试」按钮；输入保留。
@@ -450,8 +450,8 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 
 | 层 | 变化 |
 |---|---|
-| Core `RAG/`（新） | `AskScope`、`RAGConfig` / `RAGConfigStore`（`~/.mangoy/rag/config.json`、`clamped()`）、`Retriever`（OR 召回 / 范围过滤 / `recallLimit` / `perCanvasLimit`）、`RelevanceGate`（批量裁判 / `gateThreshold` / `gateEnabled` / 解析校验与修复重试）、`RAGModels`（`Citation` / `CitationSource` / `RAGConflict` / `GateSummary` / `RAGVerdict` / `RefusalReason` / `RAGAnswer` / `RAGError`）、`RAGPrompts`（回答 + 裁判两套）、`RAGAnswerEngine`（JSON 解析 / 修复重试 1 次 / 引用抽取与重编号 / 拒答五闸 / 冲突校验 / 证据预算）、`TextCompleter`（`ChatClient` 适配）、`EmbeddingProvider` + `NLEmbeddingProvider`（P5.1c，运行时探测与降级） |
-| Core `Search/`（P5.1c） | `Projection` / `SearchIndex` 增 `block_vectors` 表、版本与重建、混合召回（RRF）；`SearchStatus` 旁加 `embeddingStatus`（不改 P4 `.broken` 语义） |
+| Core `RAG/`（新） | `AskScope`、`RAGConfig` / `RAGConfigStore`（`~/.mangoy/rag/config.json`、`clamped()`）、`Retriever`（OR 召回 / 范围过滤 / `recallLimit` / `perCanvasLimit`）、`RelevanceGate`（批量裁判 / `gateThreshold` / `gateEnabled` / 解析校验与修复重试）、`RAGModels`（`Citation` / `CitationSource` / `RAGConflict` / `GateSummary` / `RAGVerdict` / `RefusalReason` / `RAGAnswer` / `RAGError` / `RAGPhase`）、`RAGPrompts`（回答 + 裁判两套）、`RAGAnswerEngine`（JSON 解析 / 修复重试 1 次 / 引用抽取与重编号 / 拒答五闸 / 冲突校验 / 证据预算 / `onPhase` 进度回调）、`TextCompleter`（`ChatClient` 适配）；`EmbeddingProvider` + `NLEmbeddingProvider` 随 P5.1c 冻结，不实现 |
+| Core `Search/` | 召回扩展：`SearchTokenizer.orMatchExpression`、`SearchIndex.recall`、`Projection.ragRecallBlocks`；原 P5.1c 的 `block_vectors` / 混合召回已冻结，不实现 |
 | Core `Service/`（新） | `ServiceConfig` / `ServiceConfigStore` / `ServiceReadScope`、`ServiceToken`（生成、常量时间比较）、`HTTPRequest` / `HTTPResponse` 最小结构、`LocalService`（路由 / 鉴权 / 范围 / 错误 / 记录）、`CallLogStore`、`ServiceCall`（含 `client(from:)`）、`LoopbackServer`（`Network.framework` 薄适配，无 SwiftUI；单测不启监听） |
 | App `WorkspaceModel` | `searchTab`、`askQuestion`、`askPhase`、`submitAsk` / `cancelAsk` / `resetAsk`、`askScopeOptions`；引用跳转复用 `jump(to:on:)`（加"块已删"判断） |
 | App `RAGCoordinator`（或 `AgentSession` 同层服务对象） | 组装 `CanvasStore` + Keychain key + `ChatClient` + `RAGConfig` 快照 + `RelevanceGate` + `RAGAnswerEngine`；无 key 报 `modelUnavailable`；取消传递到 `Task` |
@@ -501,9 +501,9 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 20. **模型失败**：回答 completer 抛 `DeepSeekError.network(...)` / 402 / 429 → 抛 `RAGError.modelFailed`，不返回 `refused` 冒充；无 key 组装 → `.modelUnavailable`。
 21. **Prompt 与选项**：发给回答的 system 含「只依据证据」「每条结论带 [n]」「不足返回 insufficient」「不得写来源/网址」「冲突并列”；`Options.jsonObject == true`、`maxTokens == 1200`、`model/thinking` 取自配置（默认 flash/.off）；证据拼接含 `[1]…[n]` 编号且不超过预算。
 
-**内置语义召回（P5.1c，探测式；不引外部）**
+**内置语义召回（原 P5.1c，2026-12-15 冻结，不验收）**
 
-22. **探测与降级**：`semanticRecallEnabled == false` → 不调 `EmbeddingProvider`，候选与纯 FTS 相同；`NLEmbedding` 探测返回 nil → `embeddingStatus == .unavailable`、开关不可用、检索仍为纯 FTS；mock 向量可用时语义近邻并入候选池并与 FTS 去重，**仍须过相关性裁判**；`search_meta` 模型名/维度/版本不符 → 重建后结果一致；块增删改后向量同步、删除块后不再召回。
+22. **【已冻结】** 不做 `EmbeddingProvider` / `NLEmbedding` 探测 / `block_vectors` / 混合召回；`semanticRecallEnabled` 仅作配置兼容字段（默认 false，UI 不出现、引擎不消费）。若将来重启，按 §11 的重启条件重新设计并验收。
 
 **RAG 配置服务（纯处理器，不启监听）**
 
@@ -545,7 +545,7 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 | 模型编造引用 / 结论 | 高 | 引用结构与跳转全由 Swift 从真实命中生成；模型只能给编号；越界编号剔除、零有效引用即拒答；prompt 硬规则 + 假模型单测覆盖异常输出 |
 | 相关性裁判误杀（有用证据被打 <6 分） | 中 | 阈值默认 6 且设置页可调；prompt 写明「能提供直接依据即可」；拒答时仍列 `nearby` 原样片段并给可操作项；单测覆盖 5/6 边界；调低阈值即可放宽 |
 | 参数被调坏（阈值 0 / 关筛选 / 召回 50 / 证据 2 万字）导致噪声或成本飙升 | 中 | `clamped()` 夹值、恢复默认按钮、关闭筛选时 UI 标黄字「相关性筛选已关闭（仅调试用）」；`evidenceMaxSegments ≤ recallLimit`；单测覆盖夹值与生效点 |
-| 内置 `NLEmbedding` 对简体中文不可用或质量差 | 中（未实测） | P5.1c 运行时探测；不可用明说并退回 FTS、不挡问答；只补候选、须过同一裁判，不直接决定回答；`EmbeddingProvider` 接口留缝 |
+| 同义改写/近义词搜不到（纯关键词召回） | 低（原 P5.1c 已冻结） | 接受：OR 宽召回 + 相关性裁判先挡住噪声；真成痛点时优先用同一个 LLM 做查询扩词（零本地依赖）再评估，不重启向量索引 |
 | 问句里的高频词召回一堆无关块 | 中 | OR + bm25 + 每画布上限 4 → **批量 LLM 相关性筛选（阈值 6）**挡掉；仍由回答/引用校验兜底；调高阈值可更严 |
 | 提问延迟（裁判 + 回答两次调用，约 4–10s）与 UI 卡顿 | 中 | flash + thinking 关、候选 ≤ 24、每条截 360 字、单次批量裁判；进度分两段 + 可取消；`CanvasStore` 读写限主线程、模型与 socket 在后台 |
 | 成本 / 上下文超长 | 低 | 单 ask 至多 1 次裁判 + 1 次回答 + 各自最多 1 次修复重试；证据 ≤ 6000 字；默认 flash；无工具循环；裁判成本约为回答零头 |
@@ -561,8 +561,8 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 
 ## 9. 待拍板（每条带我的建议）
 
-1. **检索与筛选路线**：建议 **P5.1a = FTS5 召回候选池 → LLM 相关性筛选（批量裁判，`yes/no + 0–10`，阈值 6，`relevant && score >= 阈值`）→ 回答 + 引用 / 拒答硬闸**；**不引外部 embedding、不引本地 Qwen**；内置 `NLEmbedding` 只作 P5.1c 试用（默认关、探测可用才可开，仅补充候选、须过同一裁判）。阈值、召回数、证据预算、模型全部放 设置 → 库内问答（§3.4），默认 24 / 4 / 6 / 12 / 6000 / flash。理由：借鉴 `autocoder-nano` 的 `doc_filter` 已被验证的过滤思路；零外部依赖、零额外费用；语义召回不押注。细项保持常量：裁判单条截 360 字、超长块窗口 1200 字、`nearby` 最多 3 条、裁判 maxTokens 800、回答 maxTokens 1200（§9 #13）。
-2. **本地小模型（Qwen）**：建议**本轮不引入**，继续 `DeepSeek flash` 默认（`pro` 可在设置页选），用 `TextCompleter` / `EmbeddingProvider` 留缝；"本地 Qwen / 完全离线"另开评估（体积 / 内存 / 冷启动 / 离线承诺）。若必须完全离线，P5.1 就要改成「FTS + 抽取式回答（无生成）」，需单独立项。
+1. **检索与筛选路线**：建议 **P5.1a = FTS5 OR 召回候选池 → LLM 相关性筛选（批量裁判，`yes/no + 0–10`，阈值 6，`relevant && score >= 阈值`）→ 回答 + 引用 / 拒答硬闸**；**不引外部 embedding、不引本地 Qwen**；原计划的内置 `NLEmbedding` 试用（P5.1c）已于 2026-12-15 冻结，纯 LLM 路线够用（§11）。阈值、召回数、证据预算、模型全部放 设置 → 库内问答（§3.4），默认 24 / 4 / 6 / 12 / 6000 / flash。理由：借鉴 `autocoder-nano` 的 `doc_filter` 已被验证的过滤思路；零外部依赖、零额外费用、零向量索引派生数据。细项保持常量：裁判单条截 360 字、超长块窗口 1200 字、`nearby` 最多 3 条、裁判 maxTokens 800、回答 maxTokens 1200（§9 #13）。
+2. **本地小模型（Qwen）**：建议**本轮不引入**，继续 `DeepSeek flash` 默认（`pro` 可在设置页选），用 `TextCompleter` 留缝（`EmbeddingProvider` 随 P5.1c 冻结）；"本地 Qwen / 完全离线"另开评估（体积 / 内存 / 冷启动 / 离线承诺）。若必须完全离线，P5.1 就要改成「FTS + 抽取式回答（无生成）」，需单独立项。
 3. **应用内提问入口**：建议**搜索面顶部「搜索 | 提问」页签 + `⌘↵` 提交**（与 PRD 原型一致，不新增一级面、不动三栏与右栏语义）。备选：右栏 Agent 面板加"问全库"模式——会打破"每画布一个 session"的模型，不建议。
 4. **回答是否落盘 / 可否转画布**：建议**不落盘、不自动建画布 / 块 / 关联**，内存态 + 可复制，引用跳转走既有 `jump`。理由：回答不是画布状态、没有独立真相源；要留就手动复制到画布，等闭环跑顺再谈"答案变画布"。
 5. **对外协议**：建议 **HTTP JSON + Bearer token，只 bind `127.0.0.1`，端点 `/v1/health`、`/v1/search`、`/v1/ask`（写开关时加 `/v1/canvases/{id}/blocks`）**；`/v1/health` **也要 token**（统一口径、少一个无鉴权面）。不做 MCP / SSE / 流式 / CORS；MCP 适配留到 P6 作薄适配层。
@@ -573,7 +573,7 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 10. **回答模型与思考档**：建议默认 **flash + thinking 关**（回答短、延迟敏感；稳定性靠 JSON + 引用校验 + 拒答闸），并在 设置 → 库内问答 开放：回答模型（flash / pro）、回答思考强度（关/低/高/最高）、相关性筛选模型（flash / pro，默认 flash 固定 thinking 关）；`Options.maxTokens` 回答 1200 / 裁判 800 保持常量。
 11. **拒答时是否展示"相近内容"**：建议**最多 3 条原样命中列表**，区域标题写「找到的相近内容（未生成回答）」、可点跳回；不展示模型对这些片段的任何解释。完全空白不利用户改写问题，展示过多又会制造"像是有答案"的错觉。
 12. **是否加菜单栏常驻状态**：建议**不做**（本轮无菜单栏图标；服务状态只在设置页可见，避免"后台一直在跑"的暗示）。需要时 P6 再看。
-13. **RAG 参数开放范围**：建议 设置 → 库内问答 开放 §3.4 的 10 项（回答模型 / 思考强度 / 裁判模型 / 召回数 / 单画布上限 / 内置语义召回开关 / 证据段数 / 证据字数 / 相关性筛选开关 / 阈值）＋恢复默认；裁判截断字数、块窗口、`nearby` 条数、`maxTokens` 等保持常量。理由：这些是影响"答得准不准、拒答多不多、花多少钱、等多久"的主旋钮；再细就变成调参面板，把界面复杂度留给少数高级用户。若要全开放，请指出还要哪几项。
+13. **RAG 参数开放范围**：建议 设置 → 库内问答 开放 §3.4 的 9 项（回答模型 / 思考强度 / 裁判模型 / 召回数 / 单画布上限 / 证据段数 / 证据字数 / 相关性筛选开关 / 阈值）＋恢复默认（`semanticRecallEnabled` 随 P5.1c 冻结，不进 UI）；裁判截断字数、块窗口、`nearby` 条数、`maxTokens` 等保持常量。理由：这些是影响"答得准不准、拒答多不多、花多少钱、等多久"的主旋钮；再细就变成调参面板，把界面复杂度留给少数高级用户。若要全开放，请指出还要哪几项。
 
 ---
 
@@ -583,7 +583,7 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 |---|---|---|
 | **P5.1a** | Core `RAG/`：`AskScope`、`RAGConfig` / `RAGConfigStore`、`Retriever`（OR 召回 / 范围 / `recallLimit` / `perCanvasLimit`）、`RelevanceGate`（批量裁判 / 阈值 / 解析校验与修复重试 / `gateEnabled`）、`TextCompleter` 适配、`RAGAnswerEngine`（回答 prompt、证据预算、拒答五闸、引用抽取与重编号、冲突校验、修复重试）+ 假 completer 单测 | §7.1 #1–#21 绿 |
 | **P5.1b** | App：`RAGCoordinator` + `RAGSettingsModel` + `WorkspaceModel.ask*` + `SearchPane`「搜索 / 提问」页签 + `AskResultView`（answered / 冲突 / 引用跳转 / 拒答 / 相近内容 / 失败 / 进行中 / 取消 / 复制）+ `RAGSettingsPage`（设置 → 库内问答）+ 范围条共用 + pbxproj 登记 | 手测 #1–#7 过；提问前后 `events.jsonl` 不增行 |
-| **P5.1c** | 内置 `NLEmbedding` 试用：`EmbeddingProvider` + `NLEmbeddingProvider` 探测 + `block_vectors` 增量/重建/版本 + 混合召回 + 开关与降级标注（不引外部 embedding） | §7.1 #22 绿；无可用 embedding 环境提问仍可用并标注「按关键词检索」 |
+| **P5.1c** | ~~内置 `NLEmbedding` 试用 + 向量表 + 混合召回 + 开关与降级~~ | **已冻结（2026-12-15）**：不做，不作为出口；纯 FTS + LLM 路线交付（见 §11） |
 | **P5.2a** | Core `Service/`：`ServiceConfig(Store)`、`ServiceToken`、`LocalService`（路由 / 鉴权 / 范围 / 错误 / 记录；接 `RAGConfig` 快照 + `RelevanceGate` + `RAGAnswerEngine`）、`CallLogStore`、`ServiceCall`、写块（若拍板）+ 纯 handler 单测 | §7.1 #23–#28 绿 |
 | **P5.2b** | App：`LoopbackServer` 接入 + `LocalServiceController`（开关 / 端口占用 / 状态 / 口令生命周期）+ 设置「开放服务」页 + 最近调用面板 + 写开关 + pbxproj 登记 | 手测 #8–#16 过（含 `curl` 与 `lsof`） |
 | **P5.2c** | 收尾：`docs/P5-functional-design.md` 状态行与落地记录、`CHANGELOG` / `README`、门禁全绿、走查 | §7.2 全表过；门禁绿后停下等拍板 commit |
@@ -598,5 +598,23 @@ public struct ServiceCall: Codable, Hashable, Sendable, Identifiable {
 - 改动既有文件：`SearchTokenizer.swift` 加 `orMatchExpression(for:)`；`SearchIndex.swift` 加 `SearchIndex.recall` / `SearchRows.recall` / `CanvasStore.recallSearch`；`CanvasStore.swift` 的 `projection` 由 `private` 改为 `private(set)`（供搜索/召回扩展只读）。
 - 新增 `MangoYCore/Tests/MangoYCoreTests/RAGTests.swift`：21 个用例覆盖 §7.1 #1–#21，全部用脚本化 `FakeCompleter` 断言调用次数 / prompt / Options；每条均按 D8 先造红再还原（21/21 RED-OK）。
 - 与正文的落地口径差异：`GateResult.kept` 实际类型是 `Passage`（带完整正文 + 片段，引用落成 `Citation` 时再取字段），不是直接复用 `Citation`；`scopeSummary` 文案为「全部 N 张非归档画布」「标签筛选（N 张画布）」「所选标签（0 张画布）」「全部 N 张画布（含归档）」；`RAGError.modelUnavailable` 由 P5.1b 组装层抛出，Core 只做透传与映射。
-- 未做（留给后续步）：`RAGCoordinator` / `RAGSettingsModel` / 设置页 / 搜索面提问页签（P5.1b）；`EmbeddingProvider` + `NLEmbeddingProvider`（P5.1c）；`Service/` 全部（P5.2）。
+- 未做（留给后续步）：`RAGCoordinator` / `RAGSettingsModel` / 设置页 / 搜索面提问页签（P5.1b 已完成，见下）；`EmbeddingProvider` + `NLEmbeddingProvider` 随 P5.1c 冻结（不再实现）；`Service/` 全部（P5.2）。
 - 门禁：`./scripts/gate.sh` → step1 PASS 338 cases、step2 PASS warnings=0。
+
+### P5.1b（App 组装 + 提问页签 + 设置页，已完成，门禁 339 cases 绿）
+
+- Core 小增量：`RAGModels.swift` 加 `RAGPhase { retrieving, answering }`；`RAGAnswerEngine.answer` 加默认参数 `onPhase`（召回开始调 `.retrieving`、进回答前调 `.answering`）；`RAGConfigStore.defaultURL` 改为计算属性并支持 `MANGOY_HOME`（与事件流/投影同一根目录，验证与多套数据不碰真实 `~/.mangoy`）。
+- 新增 App 文件（已登记 `project.pbxproj`）：
+  - `mangoy/RAGCoordinator.swift`：Keychain key（复用 `AgentSession.secretsForLaunch()`，支持 DEBUG `MANGOY_FAKE_KEY`）→ `ChatClient` → `RAGAnswerEngine`；无 key 抛 `RAGError.modelUnavailable`。
+  - `mangoy/RAGSettingsPage.swift`：`RAGSettingsModel`（启动 `RAGConfigStore.load()`；`update` 先 clamp 再发布并原子写盘，写失败只在页面显示黄字不丢内存值；`resetToDefaults`）+ 设置页「库内问答」四张卡片（模型 / 检索 / 证据 / 相关性筛选）+ 恢复默认 + 脚注；检索卡只留召回数与单画布上限，不摆语义召回开关（P5.1c 已冻结）。
+  - `mangoy/AskResultView.swift`：空态 / 两段进度 + 取消 / 失败黄条 + 重试 / answered（`[n]` 上色可点跳转、冲突淡黄卡、引用列表 + 来源行 + 打开来源、底部模型与筛选摘要、复制回答）/ refused（固定文案 + 可操作项 + 相近内容 + 阈值摘要）；点引用前查 `store.block`，已删则提示「来源块已不存在」。
+- 改动 App 文件：`WorkspaceModel` 加 `ragSettings` / `ragCoordinator` / `searchTab` / `askQuestion` / `askPhase` / `askConfig` 快照 / `askTagName` / `askCanvasCount` / `askScopeOptions()` / `askAllowedCanvasCount(for:)` / `submitAsk()` / `cancelAsk()` / `resetAsk()`；范围变化（含归档 / 标签 / 标签合并）进行中取消回 idle；`SearchPane` 顶部「搜索 | 提问」segmented、提问多行输入（`⌘↵` 提交 / `Esc` 清空 / 空时退画布）、与搜索共用范围条；`SettingsView` 加 `.rag` 分类（通用 / 模型 / 库内问答 / 数据 / 关于）；`RootView` 加 DEBUG 走查口子 `MANGOY_ASK` / `MANGOY_SETTINGS_CATEGORY`。
+- 验证：`./scripts/gate.sh` → step1 PASS 339 cases（新增 `testPhaseCallbackReportsRetrievingThenAnswering` 并造红确认）、step2 PASS warnings=0。用本地假 DeepSeek 服务 + `MANGOY_FAKE_KEY` + `MANGOY_ASK` 实跑 App：answered（答案 `[1]` 可点、引用列表与底部「相关性筛选 1→1 段」正常）、零命中拒答（「没有足够依据」+ 固定文案 + 可操作项、fake 服务 0 次调用）、设置 → 库内问答页面渲染正常；提问 / 拒答前后画布 `events.jsonl` 行数不变（14 行）。
+- 未做（留给后续步）：开放服务（P5.2）；`EmbeddingProvider` + `NLEmbeddingProvider` 随 P5.1c 冻结；手测 #4/#5/#6（冲突渲染、断网/无 key 失败条、取消与引用跳转的点击交互）留给真机点验。
+
+### P5.1c 冻结记录（2026-12-15）
+
+- **决定**：P5.1c（内置 `NLEmbedding` 语义召回 + `block_vectors` + RRF 混合召回 + 设置页开关）**冻结为 backlog，不在 P5 交付**。
+- **理由**：① 纯 FTS OR 宽召回 + 二次 LLM 相关性筛选已是完整链路，裁判只需一次 flash 调用；② 向量召回主要补"同义改写/近义词"，目前不是主要瓶颈，却要维护向量表同步、模型/维度版本、重建、探测降级与 RRF 合并一整条派生数据链；③ 不引外部 embedding、不引本地小模型的前提下，语义收益/成本比不划算。
+- **落地清理（随 P5.1b 一起）**：设置页删掉禁用态「启用内置语义召回」开关与不可用状态行；`AskResultView` 范围行固定显示「· 按关键词检索」；`RAGConfig.semanticRecallEnabled` 保留作配置兼容（默认 false、UI 不暴露、引擎不消费）；文档 §3.1 / §3.4 / §7.1 #22 / §8 / §10 同步标记冻结。
+- **重启条件**：真实使用中反复出现"明显知道库里有，但换了个说法就零命中/拒答"；届时先评估**LLM 查询扩词**（零本地依赖、可单测）是否能解决，再考虑是否重启向量召回。

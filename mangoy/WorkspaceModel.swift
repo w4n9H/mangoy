@@ -58,6 +58,21 @@ final class WorkspaceModel: ObservableObject {
     private var searchDebounce: Task<Void, Never>?
     private var pendingJump: BlockID?
 
+    // MARK: - P5.1 提问状态（不落盘）
+
+    /// 库内问答设置（与设置页共用同一个实例）
+    let ragSettings: RAGSettingsModel
+    private let ragCoordinator: RAGCoordinator
+    /// 搜索面页签：搜索 / 提问（各自保留输入）
+    @Published var searchTab: SearchTab = .search
+    @Published var askQuestion = ""
+    @Published private(set) var askPhase: AskPhase = .idle
+    /// 本次提问用的配置快照（结果区据此标注「按关键词检索」「相关性筛选已关闭」）
+    @Published private(set) var askConfig: RAGConfig = .default
+    @Published private(set) var askTagName: String?
+    @Published private(set) var askCanvasCount = 0
+    private var askTask: Task<Void, Never>?
+
     // MARK: - P4 §5 图谱面状态（不落盘）
 
     @Published var graphTag: TagID?
@@ -76,6 +91,8 @@ final class WorkspaceModel: ObservableObject {
     @Published var libraryTag: TagID?
     init(store: CanvasStore = CanvasStore()) {
         self.store = store
+        self.ragSettings = RAGSettingsModel()
+        self.ragCoordinator = RAGCoordinator()
         // PRD 03：默认进入最近编辑的画布，而不是空白首页。
         self.selectedCanvas = store.canvases().first?.id
         #if DEBUG
@@ -422,13 +439,102 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func setSearchIncludeArchived(_ value: Bool) {
+        if isAskInProgress { cancelAsk() }
         searchIncludeArchived = value
         refreshSearch(resetCursor: true)
     }
 
     func toggleSearchTag(_ id: TagID) {
+        if isAskInProgress { cancelAsk() }
         searchTag = (searchTag == id) ? nil : id
         refreshSearch(resetCursor: true)
+    }
+
+    // MARK: - P5.1 提问
+
+    var isAskInProgress: Bool {
+        switch askPhase {
+        case .retrieving, .answering: return true
+        default: return false
+        }
+    }
+
+    /// 应用内提问范围：复用搜索面的范围条（含归档 + 单标签筛选）
+    var currentAskScope: AskScope {
+        AskScope(includeArchived: searchIncludeArchived, tags: searchTag.map { Set([$0]) })
+    }
+
+    /// 提问范围可选的标签（与搜索面同一口径）
+    func askScopeOptions() -> [(tag: Tag, count: Int)] {
+        tagOptions(includeArchived: searchIncludeArchived)
+    }
+
+    /// 当前范围里允许读取的画布数（进度文案「从 N 张画布里找…」）
+    func askAllowedCanvasCount(for scope: AskScope) -> Int {
+        var allowed = store.canvases(includingArchived: scope.includeArchived)
+        if let tags = scope.tags {
+            if tags.isEmpty { return 0 }
+            allowed = allowed.filter { canvas in
+                store.tags(of: canvas.id).contains { tags.contains($0.id) }
+            }
+        }
+        if let single = scope.canvas {
+            allowed = allowed.filter { $0.id == single }
+        }
+        return allowed.count
+    }
+
+    /// 提交提问：取配置快照 → 走 `RAGCoordinator`；取消上一次 Task。
+    /// 结果只留内存（不写事件流、不新建画布）。
+    func submitAsk() {
+        let trimmed = askQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        askTask?.cancel()
+        let scope = currentAskScope
+        let snapshot = ragSettings.config.clamped()
+        askConfig = snapshot
+        askTagName = searchTag.flatMap { store.state.tags[$0]?.name }
+        askCanvasCount = askAllowedCanvasCount(for: scope)
+        askPhase = .retrieving
+        askTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let answer = try await self.ragCoordinator.ask(
+                    question: trimmed,
+                    scope: scope,
+                    config: snapshot,
+                    in: self.store
+                ) { phase in
+                    if phase == .answering { self.askPhase = .answering }
+                }
+                guard !Task.isCancelled else { return }
+                self.askPhase = .done(answer)
+            } catch {
+                guard !Task.isCancelled else { return }
+                if let rag = error as? RAGError {
+                    self.askPhase = rag == .cancelled ? .idle : .failed(rag.errorDescription ?? "提问没有完成")
+                } else if error is CancellationError {
+                    self.askPhase = .idle
+                } else {
+                    self.askPhase = .failed(error.localizedDescription)
+                }
+            }
+            self.askTask = nil
+        }
+    }
+
+    /// 取消进行中的提问：立即回 idle，输入保留
+    func cancelAsk() {
+        askTask?.cancel()
+        askTask = nil
+        if isAskInProgress { askPhase = .idle }
+    }
+
+    /// 清空提问与结果（Esc / 切范围后重置用）
+    func resetAsk() {
+        cancelAsk()
+        askQuestion = ""
+        askPhase = .idle
     }
 
     func searchDidChangeRevision() {
@@ -971,6 +1077,7 @@ final class WorkspaceModel: ObservableObject {
             if mode == .graph { refreshGraph(resetFit: true) }
         }
         if searchTag == from {
+            if isAskInProgress { cancelAsk() }
             searchTag = into
             if mode == .search { refreshSearch(resetCursor: true) }
         }
@@ -1037,4 +1144,30 @@ enum WorkspaceMode: String, CaseIterable, Identifiable {
         case .search: return "⌃3"
         }
     }
+}
+
+/// P5.1 §3.5：搜索面上的两个页签（各自保留输入；不落盘）
+enum SearchTab: String, CaseIterable, Identifiable {
+    case search
+    case ask
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .search: return "搜索"
+        case .ask: return "提问"
+        }
+    }
+}
+
+/// P5.1 §3.5：提问状态机
+enum AskPhase: Equatable {
+    case idle
+    /// 「正在从 N 张画布里找相关段落…」（召回 + 相关性筛选）
+    case retrieving
+    /// 「正在整理回答…」
+    case answering
+    case done(RAGAnswer)
+    case failed(String)
 }
