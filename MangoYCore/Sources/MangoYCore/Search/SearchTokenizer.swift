@@ -80,11 +80,12 @@ public enum SearchTokenizer {
         return compact.count <= 1
     }
 
-    /// FTS5 MATCH 表达式：AND 连接、每个 token 用双引号包成短语（token 本身不含引号/引号已被当分隔符）
+    /// FTS5 MATCH 表达式：AND 连接、每个 token 用双引号包成短语（token 本身不含引号/引号已被当分隔符）。
+    /// 拉丁词/数字用前缀匹配（`"deep"*` 能命中 `deepseek`），中文 bigram 保持精确。
     static func matchExpression(for query: String) -> String? {
         let parts = tokens(query)
         guard !parts.isEmpty else { return nil }
-        return parts.map { "\"\($0)\"" }.joined(separator: " AND ")
+        return parts.map(termExpression).joined(separator: " AND ")
     }
 
     /// P5.1 召回用：OR 连接（召回要宽，过闸交给 LLM 相关性筛选）；去重保持顺序。
@@ -92,10 +93,18 @@ public enum SearchTokenizer {
         var seen = Set<String>()
         var parts: [String] = []
         for token in tokens(query) where seen.insert(token).inserted {
-            parts.append("\"\(token)\"")
+            parts.append(termExpression(token))
         }
         guard !parts.isEmpty else { return nil }
         return parts.joined(separator: " OR ")
+    }
+
+    /// 单个 token 的 FTS 项：纯 ASCII 字母/数字（拉丁词、数字）加 `*` 前缀匹配，CJK bigram 原样精确。
+    private static func termExpression(_ token: String) -> String {
+        let isLatinWord = !token.isEmpty && token.unicodeScalars.allSatisfy {
+            $0.isASCII && ($0.properties.isAlphabetic || $0.properties.numericType != nil)
+        }
+        return isLatinWord ? "\"\(token)\"*" : "\"\(token)\""
     }
 
     // MARK: - 字符分类

@@ -121,6 +121,33 @@ final class SearchIndexTests: XCTestCase {
         XCTAssertEqual(SearchIndex.count("量子纠缠", in: projection), 0)
     }
 
+    // MARK: - 拉丁词前缀匹配
+
+    func testLatinQueryMatchesLongerWordByPrefix() throws {
+        let rig = rig()
+        defer { try? FileManager.default.removeItem(at: rig.root) }
+        let store = try CanvasStore.open(rig.config)
+        let canvas = try TestRig.canvas(store, title: "模型对比")
+        let a = try TestRig.block(store, canvas: canvas, text: "DeepSeek-V4 预览版把成本打下来")
+        _ = try TestRig.block(store, canvas: canvas, text: "开源的 Qwen 与 Llama 对比")
+        let projection = try Projection(databaseURL: rig.config.databaseURL)
+        XCTAssertEqual(try SearchIndex.prepare(projection: projection), .ready)
+
+        // 只打词前缀也能命中整词（deep → DeepSeek）
+        XCTAssertEqual(SearchIndex.search("deep", in: projection).map(\.block), [a])
+        XCTAssertEqual(SearchIndex.count("deep", in: projection), 1)
+        XCTAssertNotNil(SearchIndex.search("deep", in: projection).first?.range, "前缀命中也要能标出原文位置")
+        // 大小写/全角照常归一化
+        XCTAssertEqual(SearchIndex.search("DEEP", in: projection).map(\.block), [a])
+        XCTAssertEqual(SearchIndex.search("ｄｅｅｐ", in: projection).map(\.block), [a])
+        // 中文 bigram 不受前缀影响仍是精确匹配
+        XCTAssertTrue(SearchIndex.search("深寻", in: projection).isEmpty)
+        XCTAssertEqual(SearchIndex.search("预览", in: projection).map(\.block), [a])
+        // RAG 召回同样能前缀命中
+        let recalled = SearchIndex.recall("deep", allowedCanvasIDs: nil, limit: 10, in: projection)
+        XCTAssertTrue(recalled.contains { $0.block == a })
+    }
+
     // MARK: - #7 索引异常
 
     func testPrepareRebuildsOnVersionMismatchAndRecoversAfterDrop() throws {
