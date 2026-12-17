@@ -2,6 +2,33 @@
 
 本文件按版本记录 MangoY 的变更。格式参考 Keep a Changelog，版本号以 `mangoy.xcodeproj` 的 `MARKETING_VERSION` 与 git tag 为准。
 
+## [0.1.3] - 2026-12-17 — 画布分享导出、英文前缀搜索与界面精简
+
+### Added
+
+- **画布分享 / 导出图片**：画布右上角新增胶囊按钮。「分享」（`⇧⌘E`，画布菜单同项）把当前画布离屏渲染为 2x PNG + TIFF 放进剪贴板，底部带 `MangoY · 画布标题 · 时间` 署名行；「导出 PNG」（`⌥⌘E`）经保存面板写出干净 PNG（裁到内容包围盒外扩 56pt，空画布退回整张，跟随系统浅/深色）。
+- 搜索 / 提问页范围条改为「含归档」胶囊（带归档数量）+ 右侧「已收录 N 个块」统计。
+
+### Changed
+
+- **画布库与搜索 / 提问页去掉标签筛选行**：标签胶囊显示不全、显示全又占空间；搜索框仍同时匹配画布标题与标签名，图谱页保留标签过滤。左栏也因此更紧凑。
+- **提问输入框对齐搜索框**：高 40pt、居中对齐；单行紧凑不膨胀，长问题自动换行增高（最多 4 行）；**回车直接提交**，`⇧↵` / `⌥↵` 换行（此前仅 `⌘↵` 提交）。
+- 空画布上的 Agent 输入：选中一张还没有块的画布时，生成内容写进这张画布（改名 + 落块 + 关系，整轮一条 `ChangeSet`），不再另建一张新画布；只有没有画布时才新建。
+
+### Fixed
+
+- **英文前缀搜索**：FTS5 拉丁词改为前缀匹配，搜 `deep` 可命中 `DeepSeek`（`deepseek` 仍可）；中文 bigram 保持精确匹配，提问召回同步受益。
+
+### Verification
+
+- 门禁：`./scripts/gate.sh` → Core 单测 353 cases 绿、App 构建 warnings=0。
+- `python3 scripts/theme_guard.py` → PASS（43 个 token 对比度、字号白名单、零硬编码颜色）。
+- 真机验证：分享剪贴板（PNG+TIFF、署名行）、`NSSavePanel` 导出、浅/深色出图、`deep` 命中 DeepSeek、提问输入框单行/多行与回车提交。
+
+### Internal
+
+- Debug 构建与正式版隔离：Debug bundle id `moofs.mangoy.dev` / 显示名「MangoY Dev」、数据落 `~/.mangoy-dev`、Keychain service `cn.mangoy.dev.secrets`；构建目录迁到隐藏目录 `.build-app/`（保留 `build` 软链），Spotlight 不再索引开发包，避免启动台/图标被临时副本干扰。
+
 ## [0.1.2] - 2026-12-17 — 原生工具调用与卡片式输入条
 
 ### Added
