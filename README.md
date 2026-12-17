@@ -2,13 +2,13 @@
 
 macOS 原生的**个人知识现场**：URL / Markdown / 一个模糊问题进来，出来一张有限画布；多张画布靠标签与显式关系连成可检索的个人知识图谱。还能在应用内直接「问全库」（带引用的回答或明确拒答），并把同一套只读 RAG 能力开放给本机其他应用。
 
-当前版本 **0.1.3**；完整变更见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前版本 **0.1.4**；完整变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 > 设计原则：终点不是「Agent 给出答案」，而是「一张用户还会再打开、愿意继续改的画布」。MangoY 被动——你坐下来整理时它递东西，人始终是主导。
 
 ## 功能概览
 
-- **有限画布**：文本块 / 文字展示块，拖拽、缩放、框选、画布内查找（`⌘F`）、Markdown 子集渲染与自适应高度。
+- **有限画布**：文本块 / 文字展示块，拖拽、缩放、拖空白平移、框选（`⌥` 拖动）、画布内查找（`⌘F`）、Markdown 子集渲染与自适应高度。
 - **事件流为唯一真相**：每张画布一个 append-only `events.jsonl`；SQLite 只是可重放重建的投影（含 FTS5 索引）。
 - **整体撤销 / 崩溃恢复**：每轮 Agent 修改一条 `ChangeSet`，可整轮撤销；异常退出后启动补全记录并可重发。
 - **Agent 编辑闭环**：底部输入卡 → DeepSeek 原生 function calling（请求带 `tools`，模型自主决定 `fetch/search/read/canvas/create_canvas/done` 等工具）→ 校验与确定性布局 → 落块；底栏胶囊可选模型与思考强度（关/低/高/最高，渐变滑轨）；支持取消、断网与无 key 失败态；右栏显示步骤与 trace。
@@ -41,7 +41,7 @@ swift test --package-path MangoYCore --filter ServiceTests
 - 安装：Release 附带 `MangoY-<ver>-install.sh`（由 `scripts/install-from-release.sh` 打包）：解包 → 清 quarantine → ad-hoc 重签 → `codesign --verify --strict` → 检查同名副本 → 启动验证，默认装到 `~/Applications`。
   ```bash
   shasum -a 256 -c checksums.txt
-  bash MangoY-0.1.3-install.sh MangoY-0.1.3-arm64.zip
+  bash MangoY-0.1.4-install.sh MangoY-0.1.4-arm64.zip
   ```
 
 ## 目录结构
@@ -84,7 +84,7 @@ CHANGELOG.md         版本与阶段变更摘要
 - `docs/P1…P4-functional-design.md`：画布闭环 / Agent 闭环 / 稳定性 / 知识网络
 - `docs/P5-functional-design.md`：库内问答与能力开放（含接口协议、验收清单与落地记录）
 - `docs/P6-functional-design.md`：主题重做 / 性能与代码审查 / 快捷键、空态与本地指标
-- `CHANGELOG.md`：版本变更记录（当前 `0.1.3`）
+- `CHANGELOG.md`：版本变更记录（当前 `0.1.4`）
 
 ## 许可
 
