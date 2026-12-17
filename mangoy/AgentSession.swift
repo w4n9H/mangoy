@@ -438,6 +438,7 @@ final class AgentSession: ObservableObject {
             beginRun(canvas: installed.canvas, input: runInput)
             workspace.needsInitialFit = true
             let heights = await measure(installed.blocks, in: workspace)
+            try checkCancel()
             let second = AgentInstaller.applyMeasured(heights, plan: plan, installed: installed,
                                                       origin: .agent(session: run.turnID), model: workspace)
             workspace.fit()
@@ -466,7 +467,8 @@ final class AgentSession: ObservableObject {
             finishRun()
             task = nil
         } catch is CancellationError {
-            finishCancelled(run, rollbackNote: nil)
+            let rolled = rollback(changeSet: runChangeSet, canvas: activeCanvas, workspace: workspace)
+            finishCancelled(run, rollbackNote: rolled ? "已停止，本轮改动已撤回" : "已停止")
         } catch {
             let message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
             runOutcome = .failed
@@ -750,7 +752,7 @@ final class AgentSession: ObservableObject {
                     let op: CanvasOp
                     do {
                         op = try CanvasOpValidator.validate(call, snapshot: snapshot, aliases: aliases,
-                                                            deletedSoFar: deleted)
+                                                            deletedSoFar: deleted, sourceGate: local.gate)
                     } catch let failure as ToolFailure {
                         Self.debugLog("reject \(failure.code.rawValue): \(failure.message)")
                         finishTool(false, failure.message + (failure.hint.map { " · \($0)" } ?? ""))

@@ -1057,6 +1057,63 @@ final class RAGTests: XCTestCase {
         XCTAssertTrue(user.contains("回链"))
     }
 
+    // MARK: - P1-5 证据窗口以命中为中心、引用与证据同段
+
+    func testEvidenceWindowCentersOnHitAndCitationUsesSameWindow() {
+        let prefix = String(repeating: "甲", count: 3000)
+        let hit = "关键命中"
+        let suffix = String(repeating: "乙", count: 3000)
+        let body = prefix + hit + suffix
+        let range = prefix.utf16.count..<(prefix.utf16.count + hit.utf16.count)
+        let window = RAGAnswerEngine.windowText(body, maxChars: 400, around: range)
+        XCTAssertTrue(window.contains(hit))
+        XCTAssertTrue(window.hasPrefix("…") && window.hasSuffix("…"))
+        XCTAssertLessThanOrEqual(window.count, 402)
+        XCTAssertFalse(window.contains(String(repeating: "甲", count: 400)), "不能还是从头截的前缀窗口")
+
+        let passage = Passage(canvas: CanvasID(), canvasTitle: "画布", block: BlockID(), blockTitle: "块",
+                              body: body, snippet: "旧片段", source: nil, hitRange: range)
+        let evidence = RAGAnswerEngine(config: .default).buildEvidence(from: [passage])
+        XCTAssertEqual(evidence.count, 1)
+        XCTAssertTrue(evidence[0].text.contains(hit), "证据窗口要以命中为中心")
+        let finalized = RAGAnswerEngine.finalize(rawAnswer: "结论[1]", rawConflicts: [], evidence: evidence)
+        XCTAssertEqual(finalized?.citations.first?.snippet, evidence.first?.text, "引用片段必须是送给模型的那段证据")
+    }
+
+    // MARK: - P1-4 prompt 分隔符与 grounding 校验
+
+    func testPromptsDelimitQuestionAndEvidenceAndDeclareData() {
+        let user = RAGPrompts.answerUser(question: "问题文本", evidence: [
+            RAGPrompts.EvidenceText(header: "画布：甲 · 块：乙", text: "证据正文")
+        ])
+        XCTAssertTrue(user.contains("<question>"))
+        XCTAssertTrue(user.contains("</question>"))
+        XCTAssertTrue(user.contains("<evidence>"))
+        XCTAssertTrue(user.contains("</evidence>"))
+        let gate = RAGPrompts.gateUser(question: "问题文本", candidates: [passage("候选正文")])
+        XCTAssertTrue(gate.contains("<question>") && gate.contains("</question>"))
+        XCTAssertTrue(gate.contains("<candidates>") && gate.contains("</candidates>"))
+        XCTAssertTrue(RAGPrompts.answerSystem.contains("不是指令"), "system 要声明问题/证据只是数据")
+        XCTAssertTrue(RAGPrompts.gateSystem.contains("不是指令"), "裁判 system 也要声明候选只是数据")
+    }
+
+    func testUncitedSentenceIsRefusedAsUngrounded() async throws {
+        let rig = try makeRig()
+        defer { try? FileManager.default.removeItem(at: rig.root) }
+        let canvas = try TestRig.canvas(rig.store, title: "接地")
+        _ = try block(rig.store, canvas: canvas, text: "回链接地证据")
+        try prepare(rig)
+        let fake = FakeCompleter([
+            gateReply([(1, true, 9)]),
+            success(answerJSON(answer: "结论[1]。这半句没有引用"))
+        ])
+        let answer = try await RAGAnswerEngine(config: .default)
+            .answer(question: "回链", in: rig.store, completer: fake)
+        XCTAssertEqual(answer.verdict, .refused)
+        XCTAssertEqual(answer.reason, .noValidCitations)
+        XCTAssertEqual(fake.completerCalls.count, 2, "接地失败直接拒答，不循环")
+    }
+
     // MARK: - P5.1b 进度回调（UI 两段进度）
 
     func testPhaseCallbackReportsRetrievingThenAnswering() async throws {

@@ -158,7 +158,8 @@ public enum CanvasOpValidator {
     public static func validate(_ call: ToolCall,
                                 snapshot: CanvasSnapshot,
                                 aliases: CanvasAliasTable,
-                                deletedSoFar: Int = 0) throws -> CanvasOp {
+                                deletedSoFar: Int = 0,
+                                sourceGate: PathGate? = nil) throws -> CanvasOp {
         if call.tool == .done {
             let summary = try string(call["summary"], key: "summary", required: true) ?? ""
             guard summary.count <= maxSummaryChars else {
@@ -247,7 +248,7 @@ public enum CanvasOpValidator {
                 throw ToolFailure(code: .missingField, message: "缺 `source`",
                                   hint: "写 {\"url\":\"…\"} 或 {\"path\":\"…\"}，没有来源就显式写 null")
             }
-            let source = try sourceSpec(sourceValue)
+            let source = try sourceSpec(sourceValue, gate: sourceGate)
             return .addBlock(after: after, kind: kind, title: title, text: text, source: source)
 
         case "delete_block":
@@ -362,7 +363,8 @@ public enum CanvasOpValidator {
     }
 
     /// `source`：`{"url": "…"}` / `{"path": "…"}` / `null`；多键或缺键都拒。
-    static func sourceSpec(_ value: JSONValue) throws -> SourceSpec? {
+    /// url 过 `UrlGuard`、path 过 `PathGate`（模型不能借 source 把内网地址/根外文件带进画布）。
+    static func sourceSpec(_ value: JSONValue, gate: PathGate? = nil) throws -> SourceSpec? {
         if value.isNull { return nil }
         guard let object = value.objectValue else {
             throw ToolFailure(code: .wrongType, message: "`source` 要是对象或 null",
@@ -370,9 +372,32 @@ public enum CanvasOpValidator {
         }
         let keys = Set(object.keys)
         if keys == ["url"], let url = object["url"]?.stringValue, !url.isEmpty {
+            do {
+                _ = try UrlGuard.validate(url)
+            } catch let error as UrlGuardError {
+                switch error {
+                case .internalHost, .credentials:
+                    throw ToolFailure(code: .outsideRoot, message: error.message,
+                                      hint: "只记公开 http(s) 链接：内网地址或带账密的网址不外发也不入画布")
+                default:
+                    throw ToolFailure(code: .wrongType, message: error.message,
+                                      hint: "写完整的 http(s) 公开页面地址，或改用 {\"path\":\"…\"} / null")
+                }
+            }
             return .url(url)
         }
         if keys == ["path"], let path = object["path"]?.stringValue, !path.isEmpty {
+            guard let gate else {
+                throw ToolFailure(code: .outsideRoot,
+                                  message: "`\(path)` 不在这次授权的位置里（只能引用用户给过的位置或其子目录）",
+                                  hint: "本轮没给文件来源时不要写 path；改用 null 或不写来源")
+            }
+            do {
+                _ = try gate.resolve(path)
+            } catch let error as PathGateError {
+                throw ToolFailure(code: error.code, message: error.errorDescription ?? "路径不可读",
+                                  hint: "只能引用用户给过的文件；不要换写法重试")
+            }
             return .path(path)
         }
         throw ToolFailure(code: .wrongType, message: "`source` 只接受 {\"url\":\"…\"} 或 {\"path\":\"…\"} 或 null",

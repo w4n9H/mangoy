@@ -209,4 +209,63 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(third.tags(of: a).map(\.name), ["方法论", "知识管理"])
         XCTAssertEqual(third.tags(of: b).map(\.name), ["方法论"], "重启后撤销的合并不能再合并回来")
     }
+
+    // MARK: - P0-1：孤儿标签与同名重建
+
+    func testDeletedCanvasTagLeavesNoOrphanAndSameNameTagSurvivesReopen() throws {
+        let first = try openStore()
+        let canvas = try TestRig.canvas(first, title: "待删")
+        try first.apply(.setCanvasTags(canvas, ["方法论"]), now: TestRig.t0)
+        try first.apply(.deleteCanvas(canvas), now: TestRig.t0)
+
+        XCTAssertTrue(try Projection(databaseURL: config.databaseURL).loadState().tags.isEmpty,
+                      "删画布后投影里不能留孤儿标签")
+
+        let second = try openStore()
+        XCTAssertTrue(second.state.tags.isEmpty, "内存标签库也不能留孤儿标签")
+        let kept = try TestRig.canvas(second, title: "保留")
+        try second.apply(.setCanvasTags(kept, ["方法论"]), now: TestRig.t0)
+
+        let third = try openStore()
+        XCTAssertEqual(third.tags(of: kept).map(\.name), ["方法论"], "同名重建的标签重启后必须还在")
+        XCTAssertEqual(third.state.tags.values.map(\.name), ["方法论"])
+    }
+
+    func testUndoTagsThenRetagSameNameSurvivesReopen() throws {
+        let first = try openStore()
+        let canvas = try TestRig.canvas(first, title: "A")
+        try first.apply(.setCanvasTags(canvas, ["方法论"]), now: TestRig.t0)
+        try first.undo(canvas, now: TestRig.t0)
+        XCTAssertTrue(try Projection(databaseURL: config.databaseURL).loadState().tags.isEmpty,
+                      "撤销打标签后投影里不能留孤儿标签")
+
+        let second = try openStore()
+        try second.apply(.setCanvasTags(canvas, ["方法论"]), now: TestRig.t0)
+        let third = try openStore()
+        XCTAssertEqual(third.tags(of: canvas).map(\.name), ["方法论"], "撤销后重打同名标签，重启不能丢")
+    }
+
+    // MARK: - P1-2：seq 不按事件条数推算
+
+    func testNextSeqUsesLastEventSeqAfterCorruptLine() throws {
+        let first = try openStore()
+        let canvas = try TestRig.canvas(first, title: "A")
+        let block = try TestRig.block(first, canvas: canvas, title: "旧")
+
+        // 中间一行坏掉，后面的 seq=4 仍在流里：按 count 算下一条会得到重复的 4
+        let log = EventLog(root: config.logRoot)
+        let handle = try FileHandle(forWritingTo: log.fileURL(canvas))
+        try handle.seekToEnd()
+        handle.write(Data("not-json\n".utf8))
+        try handle.close()
+        let jumped = Event(seq: 4, ts: TestRig.t0, cs: UUID(), origin: .human, op: .blockTitle(block, "改名"))
+        try log.append([jumped], canvas: canvas)
+
+        let second = try openStore()
+        XCTAssertEqual(second.events(of: canvas).map(\.seq), [1, 2, 4], "坏行跳过但后面的 seq 4 要保留")
+        try TestRig.block(second, canvas: canvas, frame: Frame(x: 500, y: 500, width: 300, height: 160), title: "新")
+        let seqs = second.events(of: canvas).map(\.seq)
+        XCTAssertEqual(seqs, [1, 2, 4, 5], "新事件 seq 要接在最后一个 seq 后面，不能重复 4")
+        XCTAssertEqual(Set(seqs).count, seqs.count)
+    }
 }

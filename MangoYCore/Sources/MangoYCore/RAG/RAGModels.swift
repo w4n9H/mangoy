@@ -75,9 +75,12 @@ public struct Passage: Hashable, Sendable {
     public let body: String
     public let snippet: String
     public let source: CitationSource?
+    /// 命中词在 `body` 里的 UTF-16 范围（证据窗口以它为中心）
+    public let hitRange: Range<Int>?
 
     public init(canvas: CanvasID, canvasTitle: String, block: BlockID, blockTitle: String?,
-                body: String, snippet: String, source: CitationSource?) {
+                body: String, snippet: String, source: CitationSource?,
+                hitRange: Range<Int>? = nil) {
         self.canvas = canvas
         self.canvasTitle = canvasTitle
         self.block = block
@@ -85,6 +88,7 @@ public struct Passage: Hashable, Sendable {
         self.body = body
         self.snippet = snippet
         self.source = source
+        self.hitRange = hitRange
     }
 
     public func citation(index: Int) -> Citation {

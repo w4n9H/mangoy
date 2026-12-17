@@ -181,22 +181,27 @@ public struct RAGAnswerEngine: Sendable {
             let overhead = "[\(out.count + 1)] ".count + header.count + 2
             let remaining = config.evidenceMaxChars - used - overhead
             guard remaining > 0 else { continue }
-            let text = Self.windowText(passage.body, maxChars: min(1200, remaining))
+            let text = Self.windowText(passage.body, maxChars: min(1200, remaining), around: passage.hitRange)
             used += overhead + text.count
             out.append(Evidence(passage: passage, header: header, text: text))
         }
         if out.isEmpty, let first = kept.first {
             let header = "画布：\(first.canvasTitle) · 块：\(RAGPrompts.blockLabel(blockTitle: first.blockTitle, body: first.body))"
-            let text = Self.windowText(first.body, maxChars: max(0, min(1200, config.evidenceMaxChars - header.count - 8)))
+            let text = Self.windowText(first.body, maxChars: max(0, min(1200, config.evidenceMaxChars - header.count - 8)),
+                                       around: first.hitRange)
             out.append(Evidence(passage: first, header: header, text: text))
         }
         return out
     }
 
-    /// 超长正文按窗口截断，尽量切在句界（末尾 80 字内最近的句读）而不切在半个句子里。
-    static func windowText(_ body: String, maxChars: Int) -> String {
+    /// 超长正文按窗口截断。给了命中范围就以命中为中心取窗（证据与引用片段看到的是同一段）；
+    /// 没给就退回旧的前缀窗口，尽量切在句界（末尾 80 字内最近的句读）而不切在半个句子里。
+    static func windowText(_ body: String, maxChars: Int, around range: Range<Int>? = nil) -> String {
         guard maxChars > 0 else { return "" }
         guard body.count > maxChars else { return body }
+        if let range, let centered = centeredWindow(body, maxChars: maxChars, around: range) {
+            return centered
+        }
         let prefix = String(body.prefix(maxChars))
         let sentenceEnds: Set<Character> = ["。", "！", "？", "；", "\n", ".", "!", "?", ";"]
         if let last = prefix.last, sentenceEnds.contains(last) { return prefix }
@@ -213,6 +218,31 @@ public struct RAGAnswerEngine: Sendable {
             }
         }
         return prefix
+    }
+
+    /// 以命中（UTF-16 范围，来自检索的 `firstRange`）为中心取 `maxChars` 字窗口，两端被截掉时加 `…`。
+    private static func centeredWindow(_ body: String, maxChars: Int, around range: Range<Int>) -> String? {
+        let ns = body as NSString
+        let length = ns.length
+        let lower = max(0, min(range.lowerBound, length))
+        let upper = max(lower, min(range.upperBound, length))
+        guard lower < upper, let swiftRange = Range(NSRange(location: lower, length: upper - lower), in: body) else {
+            return nil
+        }
+        let hitStart = body.distance(from: body.startIndex, to: swiftRange.lowerBound)
+        let hitEnd = body.distance(from: body.startIndex, to: swiftRange.upperBound)
+        let hitCount = hitEnd - hitStart
+        let slack = max(0, maxChars - hitCount)
+        var start = max(0, hitStart - slack / 2)
+        let bodyCount = body.count
+        if start + maxChars > bodyCount { start = max(0, bodyCount - maxChars) }
+        let end = min(bodyCount, start + maxChars)
+        let startIndex = body.index(body.startIndex, offsetBy: start)
+        let endIndex = body.index(body.startIndex, offsetBy: end)
+        var window = String(body[startIndex..<endIndex])
+        if start > 0 { window = "…" + window }
+        if end < bodyCount { window += "…" }
+        return window
     }
 
     // MARK: - 回答 JSON 解析
@@ -304,8 +334,14 @@ public struct RAGAnswerEngine: Sendable {
         guard !mapping.isEmpty else { return nil }
 
         let rewritten = rewriteTokens(rawAnswer, mapping: mapping)
-        let citations = order.enumerated().map { offset, old in
-            evidence[old - 1].passage.citation(index: offset + 1)
+        guard isGrounded(rewritten) else { return nil }
+        // 引用片段与送给模型的证据是同一段：点开引用看到的就是模型当时看到的那段窗口
+        let citations = order.enumerated().map { offset, old -> Citation in
+            let item = evidence[old - 1]
+            let passage = item.passage
+            return Citation(index: offset + 1, canvas: passage.canvas, canvasTitle: passage.canvasTitle,
+                            block: passage.block, blockTitle: passage.blockTitle,
+                            snippet: item.text, source: passage.source)
         }
 
         var conflicts: [RAGConflict] = []
@@ -321,6 +357,38 @@ public struct RAGAnswerEngine: Sendable {
             conflicts.append(RAGConflict(summary: summary, citations: unique.map { mapping[$0]! }))
         }
         return Finalized(answer: rewritten, citations: citations, conflicts: conflicts)
+    }
+
+    /// 轻量接地校验：拆句后，每个含实际文字的句子都必须至少带一个有效引用标记。
+    /// 不检查语义（不拿词重叠误杀同义转述），只拦"有一句是凭空写的、没有任何证据编号"。
+    static func isGrounded(_ answer: String) -> Bool {
+        guard let sentenceSplitter = try? NSRegularExpression(pattern: "[。！？；\\n]+|\\.(?=\\s|$)"),
+              let marker = try? NSRegularExpression(pattern: "\\[\\d+\\]") else {
+            return !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let ns = answer as NSString
+        let sentences = sentenceSplitter.matches(in: answer, range: NSRange(location: 0, length: ns.length))
+        var boundaries: [Int] = [0]
+        for match in sentences { boundaries.append(match.range.upperBound) }
+        boundaries.append(ns.length)
+        let punctuation = CharacterSet.whitespacesAndNewlines
+            .union(.punctuationCharacters)
+            .union(.symbols)
+        var sawSubstance = false
+        for index in 0..<(boundaries.count - 1) {
+            let start = boundaries[index]
+            let end = boundaries[index + 1]
+            guard end > start else { continue }
+            let sentence = ns.substring(with: NSRange(location: start, length: end - start))
+            let stripped = marker.stringByReplacingMatches(in: sentence, range: NSRange(location: 0, length: (sentence as NSString).length), withTemplate: "")
+            let hasSubstance = stripped.unicodeScalars.contains { !punctuation.contains($0) }
+            guard hasSubstance else { continue }
+            sawSubstance = true
+            if marker.firstMatch(in: sentence, range: NSRange(location: 0, length: (sentence as NSString).length)) == nil {
+                return false
+            }
+        }
+        return sawSubstance
     }
 
     static func rewriteTokens(_ text: String, mapping: [Int: Int]) -> String {

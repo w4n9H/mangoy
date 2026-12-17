@@ -118,6 +118,7 @@ public final class CanvasStore {
             }
         }
         loaded.pruneDanglingCanvasLinks()
+        loaded.pruneUnreferencedTags()
         state = loaded
     }
 
@@ -125,9 +126,8 @@ public final class CanvasStore {
         if let canvas = source.canvases[id] { state.canvases[id] = canvas }
         for block in source.blocks.values where block.canvasID == id { state.blocks[block.id] = block }
         for relation in source.relations.values where relation.canvasID == id { state.relations[relation.id] = relation }
-        for tagID in source.tagsByCanvas[id] ?? [] {
-            if let tag = source.tags[tagID] { state.tags[tagID] = tag }
-        }
+        // 投影里的标签表只留仍被引用的行（与内存同口径），全量带过来即可
+        for tag in source.tags.values { state.tags[tag.id] = tag }
         // Source 没有 canvasID，只能全量带过来（它本来也是被块引用的）
         for item in source.sources.values { state.sources[item.id] = item }
         // 跨画布关联也是全局表：每张画布合并时都全量带过来（字典幂等）
@@ -137,7 +137,7 @@ public final class CanvasStore {
     }
 
     private static func replay(_ events: [Event], canvas id: CanvasID, into state: inout CanvasState, skipping: Set<UUID>) {
-        for event in events where !skipping.contains(event.cs) {
+        for event in events where !skipping.contains(event.cs) || event.op.isTagCreate {
             state.apply(event)
         }
         state.lastSeqByCanvas[id] = events.last?.seq ?? 0
@@ -272,6 +272,7 @@ public final class CanvasStore {
         for event in changeSet.events {
             state.apply(event)
         }
+        state.pruneUnreferencedTags()
         state.lastSeqByCanvas[plan.canvasID] = seq - 1
         // ⚠️ 不清 undoneChanges：被撤销过的 ChangeSet 永久跳过，否则之后再 undo 触发的 rebuild
         // 会把它们又折回来（撤销过的内容诈尸）。重做栈清空就够了。
@@ -362,6 +363,7 @@ public final class CanvasStore {
             state.apply(event)
             seq += 1
         }
+        state.pruneUnreferencedTags()
         builder.seq = seq
         state.lastSeqByCanvas[plan.canvasID] = seq - 1
         return plan
@@ -429,7 +431,7 @@ public final class CanvasStore {
     }
 
     private func nextSeq(for canvasID: CanvasID) -> Int {
-        (journal[canvasID]?.count ?? 0) + 1
+        (journal[canvasID]?.last?.seq ?? 0) + 1
     }
 
     /// 新写入的事件里若有 blockAdd，就把新块号收进画布级别名表（P3 §4.2）
@@ -545,9 +547,10 @@ public final class CanvasStore {
 
         let skipped = undoneChanges[canvasID] ?? []
         let events = journal[canvasID] ?? []
-        for event in events where !skipped.contains(event.cs) {
+        for event in events where !skipped.contains(event.cs) || event.op.isTagCreate {
             state.apply(event)
         }
+        state.pruneUnreferencedTags()
         state.lastSeqByCanvas[canvasID] = events.last?.seq ?? 0
     }
 
@@ -561,6 +564,7 @@ public final class CanvasStore {
             fresh.lastSeqByCanvas[id] = journal[id]?.last?.seq ?? 0
         }
         fresh.pruneDanglingCanvasLinks()
+        fresh.pruneUnreferencedTags()
         state = fresh
     }
 
@@ -570,8 +574,7 @@ public final class CanvasStore {
         var global: [(CanvasID, Event)] = []
         for id in ids {
             let skipped = undoneChanges[id] ?? []
-            for event in journal[id] ?? [] where !skipped.contains(event.cs) {
-                guard !event.op.isBookkeeping else { continue }
+            for event in journal[id] ?? [] where !event.op.isBookkeeping && (!skipped.contains(event.cs) || event.op.isTagCreate) {
                 if event.op.isGlobalTagOp {
                     global.append((id, event))
                 } else {

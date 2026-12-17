@@ -144,17 +144,56 @@ final class CanvasOpsTests: XCTestCase {
         XCTAssertEqual(out?.code, .invalidEnum)
     }
 
-    func testAddBlockAcceptsUrlOrPathOrNullSource() {
+    func testAddBlockAcceptsUrlOrPathOrNullSource() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mangoy-op-ok-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("a.md")
+        try Data("笔记".utf8).write(to: file)
+        let gate = PathGate(roots: [root])
         let f = fixture()
         XCTAssertNotNil(try? CanvasOpValidator.validate(
             try call(#"{"tool":"canvas","type":"add_block","text":"x","source":{"url":"https://a.com"}}"#),
             snapshot: f.snapshot, aliases: f.aliases))
         XCTAssertNotNil(try? CanvasOpValidator.validate(
-            try call(#"{"tool":"canvas","type":"add_block","text":"x","source":{"path":"/tmp/a.md"}}"#),
-            snapshot: f.snapshot, aliases: f.aliases))
+            try call(#"{"tool":"canvas","type":"add_block","text":"x","source":{"path":"\#(file.path)"}}"#),
+            snapshot: f.snapshot, aliases: f.aliases, sourceGate: gate))
         XCTAssertNotNil(try? CanvasOpValidator.validate(
             try call(#"{"tool":"canvas","type":"add_block","text":"x","source":null}"#),
             snapshot: f.snapshot, aliases: f.aliases))
+    }
+
+    func testAddBlockPathSourceMustStayInsideGateRoots() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mangoy-op-gate-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inside = root.appendingPathComponent("note.md")
+        try Data("笔记".utf8).write(to: inside)
+        let f = fixture()
+        let gate = PathGate(roots: [root])
+
+        let ok = try call(#"{"tool":"canvas","type":"add_block","text":"x","source":{"path":"\#(inside.path)"}}"#)
+        XCTAssertNotNil(try? CanvasOpValidator.validate(ok, snapshot: f.snapshot, aliases: f.aliases, sourceGate: gate))
+
+        let outside = try call(#"{"tool":"canvas","type":"add_block","text":"x","source":{"path":"/etc/hosts"}}"#)
+        XCTAssertThrowsError(try CanvasOpValidator.validate(outside, snapshot: f.snapshot, aliases: f.aliases,
+                                                             sourceGate: gate)) { error in
+            XCTAssertEqual((error as? ToolFailure)?.code, .outsideRoot)
+        }
+        let noGate = try call(#"{"tool":"canvas","type":"add_block","text":"x","source":{"path":"\#(inside.path)"}}"#)
+        XCTAssertThrowsError(try CanvasOpValidator.validate(noGate, snapshot: f.snapshot, aliases: f.aliases)) { error in
+            XCTAssertEqual((error as? ToolFailure)?.code, .outsideRoot, "没有授权根时路径来源一律拒，不默认放行")
+        }
+    }
+
+    func testAddBlockRejectsInternalUrlSource() {
+        let f = fixture()
+        let out = failure(#"{"tool":"canvas","type":"add_block","text":"x","source":{"url":"http://127.0.0.1/admin"}}"#, fixture: f)
+        XCTAssertEqual(out?.code, .outsideRoot)
+        let bad = failure(#"{"tool":"canvas","type":"add_block","text":"x","source":{"url":"file:///etc/passwd"}}"#, fixture: f)
+        XCTAssertNotNil(bad, "非 http(s) 的 scheme 也要在过闸时拒掉")
     }
 
     // MARK: - §9 第 4 条：别名映射

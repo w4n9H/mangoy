@@ -1,5 +1,15 @@
 import Foundation
 
+enum ProjectionError: Error, CustomStringConvertible {
+    case tagNameConflict(name: String)
+
+    var description: String {
+        switch self {
+        case .tagNameConflict(let name): return "标签名冲突：\(name) 同时指向两个仍被引用的 ID"
+        }
+    }
+}
+
 /// SQLite 投影：**可以随时丢掉重建的派生数据**（真相在 JSONL，D1）。
 ///
 /// 它存在的唯一理由是"启动别每次都重放全部历史"，所以里头的每一行都必须能从事件流再算出来。
@@ -262,6 +272,7 @@ public final class Projection {
         guard !events.isEmpty else { return }
         try box.transaction {
             for event in events { try upsert(event, canvas: canvasID) }
+            try deleteOrphanTags()
             try updateLastSeq(canvasID, events.last?.seq ?? 0)
         }
     }
@@ -270,9 +281,11 @@ public final class Projection {
     public func rebuild(_ canvas: CanvasID, from events: [Event], skipping skipped: Set<UUID>) throws {
         try box.transaction {
             try deleteRows(of: canvas)
-            for event in events where !skipped.contains(event.cs) {
+            // 标签库是全局的：被撤销的只撤"挂到画布上"，同名标签对象其余画布还可能引用着
+            for event in events where !skipped.contains(event.cs) || event.op.isTagCreate {
                 try upsert(event, canvas: canvas)
             }
+            try deleteOrphanTags()
             // last_seq 要算上被跳过的 bookkeeping 事件，否则每次启动都会以为"落后了"再重建一遍
             try updateLastSeq(canvas, events.last?.seq ?? 0)
         }
@@ -296,8 +309,8 @@ public final class Projection {
             var global: [(CanvasID, Event)] = []
             for id in ids {
                 let skip = skipping[id] ?? []
-                for event in streams[id] ?? [] where !skip.contains(event.cs) {
-                    guard !event.op.isBookkeeping else { continue }
+                for event in streams[id] ?? [] {
+                    guard !event.op.isBookkeeping && (!skip.contains(event.cs) || event.op.isTagCreate) else { continue }
                     if event.op.isGlobalTagOp {
                         global.append((id, event))
                     } else {
@@ -316,7 +329,14 @@ public final class Projection {
             for id in ids {
                 try updateLastSeq(id, streams[id]?.last?.seq ?? 0)
             }
+            try deleteOrphanTags()
         }
+    }
+
+    /// 标签表只留仍挂在某张画布上的行——孤儿行留着会卡死 `tags.name UNIQUE`：
+    /// 之后同名重建的新标签 ID 插不进来，重启后标签就消失了。
+    private func deleteOrphanTags() throws {
+        try box.run("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM canvas_tags);")
     }
 
     private func clearAllRows() throws {
@@ -353,6 +373,7 @@ public final class Projection {
         // 分组块自己也是块，上面一条已经带走
         try box.run("DELETE FROM canvas_tags WHERE canvas_id = ?;", [key])
         try box.run("DELETE FROM canvases WHERE id = ?;", [key])
+        try deleteOrphanTags()
     }
 
     // MARK: - 事件 → 行
@@ -508,10 +529,23 @@ public final class Projection {
             try box.run("DELETE FROM canvas_links WHERE id = ?;", [.text(id.raw.uuidString)])
 
         case .tagCreate(let tag):
-            // 名字唯一：同名标签换 ID 时不覆盖已有行（命令层本来也会复用同 ID）；
-            // 整库重建时同一 tag.create 可能在不同画布流里各出现一次，按 id 幂等忽略
-            try box.run("INSERT OR IGNORE INTO tags(id, name) VALUES(?, ?);",
-                        [.text(tag.id.raw.uuidString), .text(tag.name)])
+            // 同名不同 ID 只可能是残留在库里的孤儿行：显式清掉它再写，不再 INSERT OR IGNORE 静默丢新标签。
+            // 同 ID 重复出现（整库重建时各画布流各带一次）仍按幂等更新。
+            let key = SQLValue.text(tag.id.raw.uuidString)
+            let name = SQLValue.text(tag.name)
+            for row in try box.rows("SELECT id FROM tags WHERE name = ? AND id <> ?;", [name, key]) {
+                guard let stale = row.first?.stringValue else { continue }
+                let staleKey = SQLValue.text(stale)
+                let refs = try box.scalar("SELECT COUNT(*) FROM canvas_tags WHERE tag_id = ?;", [staleKey]).intValue ?? 0
+                guard refs == 0 else {
+                    throw ProjectionError.tagNameConflict(name: tag.name)
+                }
+                try box.run("DELETE FROM tags WHERE id = ?;", [staleKey])
+            }
+            try box.run(
+                "INSERT INTO tags(id, name) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name;",
+                [key, name]
+            )
 
         case .tagsSet(let id, let tagIDs):
             let key = SQLValue.text(id.raw.uuidString)

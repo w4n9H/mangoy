@@ -30,6 +30,10 @@ public final class LoopbackServer: @unchecked Sendable {
 
     public let port: UInt16
     private let handler: Handler
+    /// 读头超时 / 读完整个请求超时 / 交给 handler 之后的推理预算（三段分开，推理不再被 30s 掐断）
+    private let headerTimeout: TimeInterval
+    private let requestTimeout: TimeInterval
+    private let handlerTimeout: TimeInterval
     private let queue = DispatchQueue(label: "cn.mangoy.service.loopback")
     private let lock = NSLock()
     private var listener: NWListener?
@@ -37,8 +41,15 @@ public final class LoopbackServer: @unchecked Sendable {
     private var stateHandler: (@Sendable (State) -> Void)?
     private var stopped = false
 
-    public init(port: UInt16, handler: @escaping Handler) {
+    public init(port: UInt16,
+                headerTimeout: TimeInterval = 5,
+                requestTimeout: TimeInterval = 30,
+                handlerTimeout: TimeInterval = 120,
+                handler: @escaping Handler) {
         self.port = port
+        self.headerTimeout = headerTimeout
+        self.requestTimeout = requestTimeout
+        self.handlerTimeout = handlerTimeout
         self.handler = handler
     }
 
@@ -70,6 +81,7 @@ public final class LoopbackServer: @unchecked Sendable {
         for context in activeConnections {
             context.connection.cancel()
             _ = context.markFinished()
+            context.cancelTask()
         }
         handler?(.stopped)
     }
@@ -164,7 +176,9 @@ public final class LoopbackServer: @unchecked Sendable {
         let connection: NWConnection
         private let lock = NSLock()
         private var headerDone = false
+        private var dispatched = false
         private var finished = false
+        private var task: Task<Void, Never>?
 
         init(connection: NWConnection) {
             self.connection = connection
@@ -182,6 +196,40 @@ public final class LoopbackServer: @unchecked Sendable {
             lock.lock()
             defer { lock.unlock() }
             return headerDone
+        }
+
+        /// 请求已完整读进内存、准备交给 handler：读超时看门狗从此不再管它
+        func markDispatched() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if finished || dispatched { return false }
+            dispatched = true
+            return true
+        }
+
+        var isDispatched: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return dispatched
+        }
+
+        func attachTask(_ task: Task<Void, Never>) {
+            lock.lock()
+            if finished {
+                lock.unlock()
+                task.cancel()
+                return
+            }
+            self.task = task
+            lock.unlock()
+        }
+
+        func cancelTask() {
+            lock.lock()
+            let running = task
+            task = nil
+            lock.unlock()
+            running?.cancel()
         }
 
         func markFinished() -> Bool {
@@ -227,14 +275,14 @@ public final class LoopbackServer: @unchecked Sendable {
         }
         connection.start(queue: queue)
 
-        // 读头超时 5s；整体 30s
-        queue.asyncAfter(deadline: .now() + 5) { [weak self, weak context] in
+        // 三段看门狗：读头 5s；读整个请求 30s；推理交给 handlerTimeout（另给预算）
+        queue.asyncAfter(deadline: .now() + headerTimeout) { [weak self, weak context] in
             guard let self, let context, !context.isHeaderDone, !context.isFinished else { return }
-            self.abort(context)
+            self.fail(context, message: "读取请求头超时")
         }
-        queue.asyncAfter(deadline: .now() + 30) { [weak self, weak context] in
-            guard let self, let context, !context.isFinished else { return }
-            self.abort(context)
+        queue.asyncAfter(deadline: .now() + requestTimeout) { [weak self, weak context] in
+            guard let self, let context, !context.isFinished, !context.isDispatched else { return }
+            self.fail(context, message: "读取请求超时")
         }
 
         receiveHead(context, buffer: Data())
@@ -312,12 +360,40 @@ public final class LoopbackServer: @unchecked Sendable {
     }
 
     private func dispatch(_ context: ConnectionContext, request: HTTPRequest) {
+        guard context.markDispatched() else { return }
         let handler = self.handler
-        Task { [weak self] in
+        let task = Task { [weak self] in
             let response = await handler(request)
-            guard let self, context.markFinished() else { return }
+            guard let self, !Task.isCancelled, context.markFinished() else { return }
             self.write(context, response: response)
         }
+        context.attachTask(task)
+        // 客户端在推理期间断开：保持一个读挂起才能收到 EOF，随之取消 handler 任务
+        watchDisconnect(context)
+        queue.asyncAfter(deadline: .now() + handlerTimeout) { [weak self, weak context] in
+            guard let self, let context, !context.isFinished else { return }
+            self.fail(context, message: "处理超时（超过 \(Int(self.handlerTimeout)) 秒）")
+        }
+    }
+
+    private func watchDisconnect(_ context: ConnectionContext) {
+        context.connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self] data, _, isComplete, error in
+            guard let self, !context.isFinished else { return }
+            if let data, !data.isEmpty, !isComplete, error == nil {
+                self.watchDisconnect(context)
+                return
+            }
+            if isComplete || error != nil {
+                self.fail(context, message: "客户端连接已断开")
+            }
+        }
+    }
+
+    /// 超时不再静默掐线：回一份 503 JSON（客户端拿到的是可读错误），并取消 handler 任务释放并发占用
+    private func fail(_ context: ConnectionContext, message: String) {
+        guard context.markFinished() else { return }
+        context.cancelTask()
+        write(context, response: .error(status: 503, code: "timeout", message: message))
     }
 
     private func write(_ context: ConnectionContext, response: HTTPResponse) {
@@ -340,6 +416,7 @@ public final class LoopbackServer: @unchecked Sendable {
 
     private func abort(_ context: ConnectionContext) {
         guard context.markFinished() else { return }
+        context.cancelTask()
         context.connection.cancel()
         remove(context)
     }
@@ -348,6 +425,8 @@ public final class LoopbackServer: @unchecked Sendable {
         lock.lock()
         connections.removeValue(forKey: context.id)
         lock.unlock()
+        // 客户端断开 / 连接失败：把 handler 任务一起取消（否则 /v1/ask 占着并发位直到模型自己超时）
+        context.cancelTask()
     }
 
     // MARK: - HTTP 解析

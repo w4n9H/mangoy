@@ -71,7 +71,8 @@ public enum Retriever {
                 blockTitle: (block.title?.isEmpty ?? true) ? nil : block.title,
                 body: hit.body,
                 snippet: snippet(body: hit.body, range: hit.range),
-                source: source
+                source: source,
+                hitRange: hit.range
             ))
         }
         return Retrieval(passages: passages, scopeSummary: scopeSummary, allowedCanvasCount: allowed.count)

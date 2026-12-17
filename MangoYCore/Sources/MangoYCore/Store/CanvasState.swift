@@ -184,6 +184,15 @@ extension CanvasState {
         canvases[id] = canvas
     }
 
+    /// 标签库与投影同口径：只留被画布引用着的标签（删画布/撤销/换标签后清孤儿）。
+    /// **只在整批事件折完之后调**——`tagCreate` 与 `tagsSet` 分两条事件，中途清会误删刚建的。
+    internal mutating func pruneUnreferencedTags() {
+        let referenced = Set(tagsByCanvas.values.flatMap { $0 })
+        for id in tags.keys where !referenced.contains(id) {
+            tags.removeValue(forKey: id)
+        }
+    }
+
     /// 重放收尾：清掉指向不存在画布的关联（多画布事件流回放顺序不固定时可能残留）。
     /// 不写事件——投影/状态都只是真相的折叠结果。
     public mutating func pruneDanglingCanvasLinks() {
@@ -222,6 +231,12 @@ extension EventOp {
         case .tagRename, .tagMerge: return true
         default: return false
         }
+    }
+
+    /// 标签对象本身的创建（全局事实）：撤销"给画布打标签"只撤挂载，标签库里的对象按引用计数回收
+    public var isTagCreate: Bool {
+        if case .tagCreate = self { return true }
+        return false
     }
 
     /// 撤销/重做记账事件本身（不改变业务状态，只改变"跳过哪些 ChangeSet"）

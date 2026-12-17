@@ -56,7 +56,9 @@ private final class SecretBox: @unchecked Sendable {
         guard let key = secrets.secret(for: SecretKey.deepSeekAPIKey), !key.isEmpty else {
             throw RAGError.modelUnavailable("还没配置模型密钥：先到 设置 → 模型 填 DeepSeek API Key（⌘,）")
         }
-        return ChatClient(key: key)
+        // 开放服务路径单独收窄重试：单次 ≤15s × 2 次 + 1s 退避 = 31s/模型调用；
+        // 一次 /v1/ask 最多 3 次调用（门控 1 + 回答至多 2）≤ 93s，落在 LoopbackServer 120s 推理预算内
+        return ChatClient(key: key, policy: RetryPolicy(maxAttempts: 2, backoff: [1], attemptTimeout: 15))
     }
 }
 
