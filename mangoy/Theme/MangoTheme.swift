@@ -66,6 +66,10 @@ enum MangoTheme {
     static let accentSoft = adaptive(light: 0xE9EEFF, dark: 0x1B2440)
     static let onAccent = adaptive(light: 0xFFFFFF, dark: 0x0B0D14)
     static let userBubble = adaptive(light: 0xEAF0FF, dark: 0x18233D)
+    /// 思考强度滑轨（ModelPicker）：蓝 → 紫 → 粉，越高越靠右
+    static let railStart = adaptive(light: 0x5068F0, dark: 0x6D8BFF)
+    static let railMid = adaptive(light: 0x8C63E8, dark: 0xA58BFF)
+    static let railEnd = adaptive(light: 0xD77BC8, dark: 0xE9A8DD)
 
     // MARK: - Text
 
@@ -135,6 +139,8 @@ enum MangoTheme {
         static let md: CGFloat = 8
         static let lg: CGFloat = 12
         static let xl: CGFloat = 16
+        /// 输入卡大圆角（对齐 MangoX `radiusComposer`）
+        static let composer: CGFloat = 22
     }
 
     enum Metric {

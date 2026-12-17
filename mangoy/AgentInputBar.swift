@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import MangoYCore
 
-/// 画布底部的**唯一入口**（P2 §6.1）：一条输入条，URL / 文档 / 长文 / 主题都从这里进。
+/// 画布底部的**唯一入口**（P2 §6.1）：一张输入卡，URL / 文档 / 长文 / 主题都从这里进。
 ///
 /// 位置用 `overlay` 而不是布局的一部分：输入条出现/消失不能改变视口 ——
 /// `fitToViewport` 按视口算，多占 60pt 就会把刚 fit 好的缩放重排掉。
@@ -57,62 +57,65 @@ struct AgentInputBar: View {
         }
     }
 
-    // MARK: - 展开态
+    // MARK: - 输入卡（对齐 MangoX ChatComposer）
 
     private var inputBar: some View {
-        HStack(spacing: 8) {
-            Button { showFilePicker = true } label: {
-                Image(systemName: "paperclip")
-                    .font(MangoType.ui)
-                    .foregroundStyle(MangoTheme.textSecondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(RoundedRectangle(cornerRadius: MangoTheme.Radius.md))
-            }
-            .buttonStyle(.plain)
-            .help("选一个 .md / .txt 文档")
-
+        VStack(alignment: .leading, spacing: 6) {
             TextField(placeholder, text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(MangoType.body)
                 .foregroundStyle(MangoTheme.textPrimary)
-                .lineLimit(1...3)
+                .lineLimit(3...6)
                 .focused($focused)
                 .disabled(!session.hasKey)
                 .onSubmit(send)
 
-            modelChip
-            thinkingChip
+            HStack(spacing: 4) {
+                Button { showFilePicker = true } label: {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 12))
+                        .foregroundStyle(MangoTheme.textSecondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("选一个 .md / .txt 文档")
 
-            if session.hasKey {
-                Button(action: send) {
-                    Image(systemName: "arrow.up")
-                        .font(MangoType.ui)
-                        .foregroundStyle(canSend ? MangoTheme.onAccent : MangoTheme.textMuted)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(canSend ? MangoTheme.accentAction : MangoTheme.inputWell))
+                Spacer(minLength: 8)
+
+                AgentModelPicker(model: $session.model, thinking: $session.thinking)
+
+                if session.hasKey {
+                    Button(action: send) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(canSend ? MangoTheme.onAccent : MangoTheme.textMuted)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(canSend ? MangoTheme.accentAction : MangoTheme.inputWell))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSend)
+                    .help("生成（↩）")
+                } else {
+                    // 占位文字说"先去设置"，这里就给一个真能去的按钮（§6.1）
+                    Button { openSettings() } label: {
+                        Image(systemName: "key.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(MangoTheme.accentAction)
+                            .frame(width: 30, height: 30)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("打开设置填 DeepSeek API Key（⌘,）")
                 }
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .help("生成（↩）")
-            } else {
-                // 占位文字说"先去设置"，这里就给一个真能去的按钮（§6.1）
-                Button { openSettings() } label: {
-                    Image(systemName: "key.fill")
-                        .font(MangoType.ui)
-                        .foregroundStyle(MangoTheme.accentAction)
-                        .frame(width: 28, height: 28)
-                        .contentShape(RoundedRectangle(cornerRadius: MangoTheme.Radius.md))
-                }
-                .buttonStyle(.plain)
-                .help("打开设置填 DeepSeek API Key（⌘,）")
             }
         }
         .padding(.horizontal, 12)
-        .frame(minHeight: 44)
+        .padding(.vertical, 8)
         .frame(maxWidth: 720)
-        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.xl, style: .continuous)
+        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.composer, style: .continuous)
             .fill(MangoTheme.surface))
-        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.xl, style: .continuous)
+        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.composer, style: .continuous)
             .strokeBorder(focused ? MangoTheme.accent.opacity(0.30) : MangoTheme.border,
                           lineWidth: focused ? 2 : MangoTheme.Metric.hairline))
         .shadow(color: MangoTheme.shadowFloat,
@@ -149,68 +152,13 @@ struct AgentInputBar: View {
         .padding(.horizontal, 14)
         .frame(height: 44)
         .frame(maxWidth: 520)
-        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.xl, style: .continuous)
+        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.composer, style: .continuous)
             .fill(MangoTheme.surface))
-        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.xl, style: .continuous)
+        .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.composer, style: .continuous)
             .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
         .shadow(color: MangoTheme.shadowFloat,
                 radius: MangoTheme.shadowFloatRadius,
                 y: MangoTheme.shadowFloatY)
-    }
-
-    // MARK: - chips
-
-    private var modelChip: some View {
-        Menu {
-            ForEach(DeepSeekClient.Model.allCases, id: \.self) { item in
-                Button {
-                    session.model = item
-                } label: {
-                    if session.model == item {
-                        Label(item.displayName, systemImage: "checkmark")
-                    } else {
-                        Text(item.displayName)
-                    }
-                }
-            }
-        } label: {
-            chip(session.model == .flash ? "Flash" : "V4 Pro")
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("模型：Flash 便宜快，Pro 贵 4.4 倍（影响每一步的模型调用）")
-    }
-
-    private var thinkingChip: some View {
-        Menu {
-            ForEach(ThinkingLevel.allCases, id: \.self) { level in
-                Button {
-                    session.thinking = level
-                } label: {
-                    if session.thinking == level {
-                        Label("思考\(level.displayName)", systemImage: "checkmark")
-                    } else {
-                        Text("思考\(level.displayName)")
-                    }
-                }
-            }
-        } label: {
-            chip("思考\(session.thinking.displayName)")
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("思考越强越慢越贵；关闭后不给 reasoning")
-    }
-
-    private func chip(_ title: String) -> some View {
-        Text(title)
-            .font(MangoType.ui)
-            .foregroundStyle(MangoTheme.textSecondary)
-            .padding(.horizontal, 8)
-            .frame(height: 24)
-            .background(Capsule().fill(MangoTheme.surfaceRaised))
     }
 
     // MARK: - 动作
