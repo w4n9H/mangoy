@@ -184,7 +184,7 @@ final class AgentSession: ObservableObject {
     func run(_ raw: String, model workspace: WorkspaceModel) {
         guard task == nil, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
 
-        // 当前画布有块 = 改它；没有（或没画布）= 让模型新建一张
+        // 当前有画布（有块 = 改它；空画布 = 写进这张）都归它；只有没有画布才让模型新建一张
         let canvas = workspace.selectedCanvas
         let hasBlocks = canvas.map { !workspace.store.blocks(in: $0).isEmpty } ?? false
 
@@ -204,8 +204,8 @@ final class AgentSession: ObservableObject {
         runChangeSet = nil
         traceWriteError = nil
         isEditing = hasBlocks
-        activeCanvas = hasBlocks ? canvas : nil
-        if hasBlocks, let canvas {
+        activeCanvas = canvas
+        if let canvas {
             beginRun(canvas: canvas, input: trimmed)
         }
         task = Task { [weak self] in
@@ -225,6 +225,8 @@ final class AgentSession: ObservableObject {
         let run = RunPlan(model: model.rawValue, thinking: thinking, turnID: runID)
         var changeSet: UUID?
         var canvasID: CanvasID? = activeCanvas
+        /// 开轮时就有一张选中画布（空画布也一样）：`beginRun` 已在 `run` 里记过，新建分支不重复记账
+        let startedWithCanvas = activeCanvas != nil
         do {
             let key = try key()
             let chat = ChatClient(key: key)
@@ -248,6 +250,7 @@ final class AgentSession: ObservableObject {
                 ChatMessage(role: .user, content: AgentPrompts.user(
                     input: Self.clippedInput(raw),
                     canvas: snapshot.map { CanvasSummary.render($0, aliases: aliases) },
+                    canvasIsEmpty: snapshot?.items.isEmpty ?? false,
                     prior: prior)),
             ]
 
@@ -462,7 +465,7 @@ final class AgentSession: ObservableObject {
 
                     switch call.tool {
                     case .createCanvas:
-                        guard snapshot == nil else {
+                        if let current = snapshot, !current.items.isEmpty {
                             let failure = ToolFailure(code: .canvasExists,
                                                       message: "当前画布已经有块了，只能改它",
                                                       hint: "用 canvas 操作改这张；要新建别的画布请让用户按 ⌘N")
@@ -483,11 +486,12 @@ final class AgentSession: ObservableObject {
                             continue
                         }
                         let plan = DraftComposer.plan(draft,
-                                                      canvasSize: Size(CanvasSizePreset.current.size),
+                                                      canvasSize: snapshot?.size ?? Size(CanvasSizePreset.current.size),
                                                       sources: sources)
                         guard let installed = AgentInstaller.install(plan, sources: sources,
                                                                       origin: origin,
                                                                       intent: "整理 \(draft.title)",
+                                                                      into: snapshot?.canvasID,
                                                                       model: workspace) else {
                             let why = workspace.errorMessage ?? "落块失败"
                             finishTool(false, why)
@@ -497,7 +501,9 @@ final class AgentSession: ObservableObject {
                         activeCanvas = installed.canvas
                         changeSet = installed.changeSet
                         runChangeSet = installed.changeSet
-                        beginRun(canvas: installed.canvas, input: runInput)
+                        if !startedWithCanvas {
+                            beginRun(canvas: installed.canvas, input: runInput)
+                        }
                         workspace.needsInitialFit = true
                         let heights = await measure(installed.blocks, in: workspace)
                         try checkCancel()
@@ -683,7 +689,10 @@ final class AgentSession: ObservableObject {
                 let suffix = createdOverflowed ? "（版面超出画布，块被夹进界内，可能压住）" : ""
                 pushTrace(.output("已生成《\(createdTitle)》：\(createdSections) 块 · \(createdRelations) 条关系\(suffix)"))
                 workspace.recordMetric(.canvasGenerated, canvasID: createdCanvas, source: "agent")
-                workspace.recordMetric(.canvasCreated, canvasID: createdCanvas, source: "agent")
+                // 写进已有的空画布不算「新建画布」（⌘N 时已记过）
+                if !startedWithCanvas {
+                    workspace.recordMetric(.canvasCreated, canvasID: createdCanvas, source: "agent")
+                }
             } else if let finishSummary, !finishSummary.isEmpty {
                 runOutcome = .done
                 pushTrace(.output(finishSummary))

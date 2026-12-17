@@ -28,7 +28,7 @@ public enum AgentToolSchemas {
 
     static let createCanvas = ToolSchema(
         name: LoopTool.createCanvas.rawValue,
-        description: "当前没有画布时，一次性写出一整张知识画布。块数、关系数、每块长短全由内容决定：简单内容 3–5 块，内容复杂 10–20 块都行；不凑数、也不压缩。坐标/尺寸不要给，由应用排版。",
+        description: "当前没有画布、或当前画布还是空的时候，一次性写出一整张知识画布（有空的当前画布就写进它并改成这个标题，没有才新建一张）；当前画布已经有块时不能用（改用 canvas 改它）。块数、关系数、每块长短全由内容决定：简单内容 3–5 块，内容复杂 10–20 块都行；不凑数、也不压缩。坐标/尺寸不要给，由应用排版。",
         parameters: object([
             "title": text("≤40 字的画布名"),
             "tags": textList("≤4 个标签，每个 ≤12 字"),

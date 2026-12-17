@@ -1002,6 +1002,12 @@ public final class TurnBuilder {
         _ = try store.step(.setCanvasTags(canvasID, names), in: self, now: now)
     }
 
+    /// 把本回合绑到一张**已存在**的画布并改标题（如刚 ⌘N 的空画布）：
+    /// 第一条 `renameCanvas` 同时把 `TurnBuilder.canvasID` 定到这张，后面的 `addBlock` / `setTags` 才落得进来。
+    public func useCanvas(_ canvas: CanvasID, title: String) throws {
+        _ = try store.step(.renameCanvas(canvas, title), in: self, now: now)
+    }
+
     public func rename(_ title: String) throws {
         guard let canvasID = self.canvasID else { throw CommandError.emptySelection }
         _ = try store.step(.renameCanvas(canvasID, title), in: self, now: now)

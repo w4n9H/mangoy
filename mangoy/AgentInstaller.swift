@@ -16,18 +16,26 @@ enum AgentInstaller {
         var blocks: [BlockID]
     }
 
-    /// 第一趟：估算高度落块。
+    /// 第一趟：估算高度落块。`into` 给一张**已存在的空画布**时写进它（改标题，不另建一张）；
+    /// 为 nil 才新建画布。
     static func install(_ plan: DraftComposer.Plan,
                         sources: [DraftSource],
                         origin: Origin,
                         intent: String?,
+                        into existing: CanvasID? = nil,
                         model: WorkspaceModel) -> Installed? {
         var blockIDs: [BlockID] = []
         var canvasID: CanvasID?
         var changeSetID: UUID?
 
         let result = model.applyTurn(origin: origin, intent: intent) { turn in
-            let canvas = try turn.createCanvas(title: plan.title, size: plan.size)
+            let canvas: CanvasID
+            if let existing {
+                try turn.useCanvas(existing, title: plan.title)
+                canvas = existing
+            } else {
+                canvas = try turn.createCanvas(title: plan.title, size: plan.size)
+            }
             canvasID = canvas
 
             let records = sources.map { draft in

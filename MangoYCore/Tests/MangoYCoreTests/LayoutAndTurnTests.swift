@@ -309,6 +309,31 @@ final class TurnTests: XCTestCase {
         XCTAssertNil(store.canvas(canvasID), "撤销过的内容不许诈尸")
     }
 
+    /// 选中的是一张空画布（刚 ⌘N）：`useCanvas` 写进这张并改标题，不另建；一次撤销整轮回滚。
+    func testUseCanvasFillsExistingEmptyCanvasInOneTurn() throws {
+        let store = makeStore()
+        let existing = try TestRig.canvas(store, title: "画布 2")
+        let before = store.canvases(includingArchived: true).count
+        let beforeEvents = store.events(of: existing).count
+        let result = try store.applyTurn(origin: .agent(session: UUID()), intent: "整理 新画布") { turn in
+            try turn.useCanvas(existing, title: "新标题")
+            _ = try turn.addBlock(kind: .text, frame: Frame(x: 80, y: 80, width: 340, height: 120),
+                                  title: "第一块", text: "内容")
+            try turn.setTags(["标签"])
+        }
+        XCTAssertEqual(store.canvases(includingArchived: true).count, before, "不该另建画布")
+        XCTAssertEqual(store.canvas(existing)?.title, "新标题")
+        XCTAssertEqual(store.blocks(in: existing).count, 1)
+        let added = store.events(of: existing).dropFirst(beforeEvents)
+        XCTAssertFalse(added.isEmpty)
+        XCTAssertTrue(added.allSatisfy { $0.cs == result.changeSet.id },
+                      "改名 + 落块 + 标签 全在同一条 ChangeSet")
+
+        XCTAssertNotNil(try store.undo(existing, now: TestRig.t0))
+        XCTAssertEqual(store.canvas(existing)?.title, "画布 2", "一次撤销整轮回滚")
+        XCTAssertTrue(store.blocks(in: existing).isEmpty)
+    }
+
     /// 中途失败 → 一条事件都不落，画布零残留（§5.4）。
     func testFailedTurnRollsBackCompletely() throws {
         let store = makeStore()

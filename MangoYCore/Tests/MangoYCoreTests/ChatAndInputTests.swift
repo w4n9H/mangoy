@@ -232,6 +232,19 @@ final class AgentPromptsTests: XCTestCase {
         XCTAssertTrue(user.contains("没有画布"))
         XCTAssertTrue(user.contains("create_canvas"))
     }
+
+    /// 用户选了空画布（刚 ⌘N）再输入：提示词要说清「写进这张，不要另建」。
+    func testUserMessageMarksEmptySelectedCanvasAsTarget() {
+        let summary = CanvasSummary.render(
+            CanvasSnapshot(canvasID: CanvasID(), title: "画布 2", size: TestRig.canvasSize,
+                           items: [], relations: []),
+            aliases: CanvasAliasTable())
+        let user = AgentPrompts.user(input: "做一张画布", canvas: summary, canvasIsEmpty: true)
+        XCTAssertTrue(user.contains("【当前画布】"))
+        XCTAssertTrue(user.contains("画布 2"))
+        XCTAssertTrue(user.contains("不要另建画布"))
+        XCTAssertFalse(user.contains("没有画布"))
+    }
 }
 
 // MARK: - 取消读数（§5.4）

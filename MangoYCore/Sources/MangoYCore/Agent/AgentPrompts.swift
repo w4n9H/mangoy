@@ -18,7 +18,7 @@ public enum AgentPrompts {
     - 用户粘了整段正文：直接用它，不要再去搜。
     - 联网工具（`search` / `fetch`）各 10 次以内：同一件事别反复换词搜、同一页别重复 fetch；材料够用就停手写画布，不要为"搜全"一直调工具。
     - 信息已经够写画布就直接写，不要为了"走流程"调工具。
-    新建画布用一次 `create_canvas` 写完（当前没有画布时）；当前画布已经有块时只能改它（`canvas` 操作），`create_canvas` 会被拒——要新建其它画布请让用户先按 ⌘N。
+    当前没有画布或当前画布是空的：用一次 `create_canvas` 写完（有空画布就写进这一张，不要另建；没有画布才新建）。当前画布已经有块时只能改它（`canvas` 操作），`create_canvas` 会被拒——要新建其它画布请让用户先按 ⌘N。
     不确定用户指的是哪一块、或者要做什么，用 `ask` 问一句（给 2–3 个候选），不要猜。改完或答完用 `done` 收尾。
 
     ## 怎么写一张好画布（create_canvas）
@@ -51,8 +51,12 @@ public enum AgentPrompts {
     """
 
     /// user 消息：当前时间 + 前情（可选）+ 当前画布摘要（可选）+ 用户原话（**原样**，不做分类）。
+    ///
+    /// `canvasIsEmpty`：选中的是一张**还没有块**的画布（例如刚 ⌘N 新建的）——摘要照给，但额外说清
+    /// 「写进这张，不要另建」，否则模型容易按"没有画布"再建一张。
     public static func user(input: String,
                             canvas: String?,
+                            canvasIsEmpty: Bool = false,
                             prior: String = "",
                             now: Date = Date()) -> String {
         let formatter = DateFormatter()
@@ -64,7 +68,11 @@ public enum AgentPrompts {
         var parts: [String] = ["当前时间：\(formatter.string(from: now))（\(zone)）"]
         if !prior.isEmpty { parts.append(prior) }
         if let canvas, !canvas.isEmpty {
-            parts.append("【当前画布】\n\(canvas)")
+            var section = "【当前画布】\n\(canvas)"
+            if canvasIsEmpty {
+                section += "\n（这张画布现在是空的：用一次 `create_canvas` 把完整内容写进这张，不要另建画布。）"
+            }
+            parts.append(section)
         } else {
             parts.append("【当前画布】没有画布（这次用 create_canvas 新建一张）。")
         }
