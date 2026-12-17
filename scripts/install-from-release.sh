@@ -14,7 +14,7 @@
 #
 # 用法:
 #   scripts/install-from-release.sh MangoY.app                      # 就地处理并打开
-#   scripts/install-from-release.sh MangoY-0.1.4-arm64.zip          # 解包后处理并打开
+#   scripts/install-from-release.sh MangoY-0.1.5-arm64.zip          # 解包后处理并打开
 #   scripts/install-from-release.sh MangoY.zip -o ~/Applications     # 装到指定目录
 #   scripts/install-from-release.sh MangoY.app --no-open             # 只装不启动
 #   scripts/install-from-release.sh MangoY.app --no-launch-check     # 装完不验启动

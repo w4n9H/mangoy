@@ -2,7 +2,7 @@
 
 macOS 原生的**个人知识现场**：URL / Markdown / 一个模糊问题进来，出来一张有限画布；多张画布靠标签与显式关系连成可检索的个人知识图谱。还能在应用内直接「问全库」（带引用的回答或明确拒答），并把同一套只读 RAG 能力开放给本机其他应用。
 
-当前版本 **0.1.4**；完整变更见 [`CHANGELOG.md`](CHANGELOG.md)。
+当前版本 **0.1.5**；完整变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 > 设计原则：终点不是「Agent 给出答案」，而是「一张用户还会再打开、愿意继续改的画布」。MangoY 被动——你坐下来整理时它递东西，人始终是主导。
 
@@ -41,7 +41,7 @@ swift test --package-path MangoYCore --filter ServiceTests
 - 安装：Release 附带 `MangoY-<ver>-install.sh`（由 `scripts/install-from-release.sh` 打包）：解包 → 清 quarantine → ad-hoc 重签 → `codesign --verify --strict` → 检查同名副本 → 启动验证，默认装到 `~/Applications`。
   ```bash
   shasum -a 256 -c checksums.txt
-  bash MangoY-0.1.4-install.sh MangoY-0.1.4-arm64.zip
+  bash MangoY-0.1.5-install.sh MangoY-0.1.5-arm64.zip
   ```
 
 ## 目录结构
@@ -84,7 +84,7 @@ CHANGELOG.md         版本与阶段变更摘要
 - `docs/P1…P4-functional-design.md`：画布闭环 / Agent 闭环 / 稳定性 / 知识网络
 - `docs/P5-functional-design.md`：库内问答与能力开放（含接口协议、验收清单与落地记录）
 - `docs/P6-functional-design.md`：主题重做 / 性能与代码审查 / 快捷键、空态与本地指标
-- `CHANGELOG.md`：版本变更记录（当前 `0.1.4`）
+- `CHANGELOG.md`：版本变更记录（当前 `0.1.5`）
 
 ## 许可
 
