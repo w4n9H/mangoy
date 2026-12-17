@@ -65,12 +65,16 @@ struct CanvasPane: View {
                     linkPicker(pending)
                 }
 
+                // 缩放/适应胶囊固定右上角：底部居中的输入条（宽屏最宽 720pt）会压住右下角
                 VStack {
-                    Spacer()
-                    HStack {
+                    HStack(alignment: .center, spacing: 8) {
                         Spacer()
+                        if model.findActive {
+                            findBar
+                        }
                         zoomBar
                     }
+                    Spacer()
                 }
                 .padding(12)
 
@@ -85,9 +89,6 @@ struct CanvasPane: View {
                         HStack(alignment: .top) {
                             header(canvas)
                             Spacer()
-                            if model.findActive {
-                                findBar
-                            }
                         }
                         Spacer()
                     }
