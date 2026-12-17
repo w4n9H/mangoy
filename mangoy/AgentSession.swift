@@ -128,7 +128,7 @@ final class AgentSession: ObservableObject {
         guard let last = trace.last else { return "" }
         switch last.kind {
         case .thinking: return last.status == .running ? "思考中…" : ""
-        case .tool: return last.status == .running ? "\(last.title)…" : ""
+        case .tool: return last.status == .running ? "\(TraceFormatter.displayName(last.title))…" : ""
         case .output, .input: return ""
         }
     }

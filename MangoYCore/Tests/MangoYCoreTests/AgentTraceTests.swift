@@ -53,4 +53,15 @@ final class AgentTraceTests: XCTestCase {
         let call = try ToolCallParser.parse(name: "canvas", arguments: #"{"type":"add_block","after":"b6","kind":"docSummary","title":"预算","text":"1234"}"#)
         XCTAssertEqual(TraceFormatter.callSummary(call), "after b6 · docSummary 「预算」 · 4 字")
     }
+
+    func testTraceDisplayNamesCoverEveryTool() {
+        XCTAssertEqual(TraceFormatter.displayName("web_search"), "搜索网页")
+        XCTAssertEqual(TraceFormatter.displayName("web_fetch"), "读取网页")
+        XCTAssertEqual(TraceFormatter.displayName("create_canvas"), "新建画布")
+        XCTAssertEqual(TraceFormatter.displayName("canvas.update_text"), "修改文字")
+        XCTAssertEqual(TraceFormatter.displayName("canvas.add_relation"), "添加关系")
+        XCTAssertEqual(TraceFormatter.displayName("ask"), "向你确认")
+        XCTAssertEqual(TraceFormatter.displayName("done"), "收尾")
+        XCTAssertEqual(TraceFormatter.displayName("something_new"), "something_new", "没登记的工具保持原名")
+    }
 }

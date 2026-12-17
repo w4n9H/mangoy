@@ -112,6 +112,31 @@ public enum TraceFormatter {
         return "canvas.\(type)"
     }
 
+    /// 右栏窄行只放得下「工具名 + 状态 + 耗时」：工具名用中文短名，没登记的原样返回。
+    public static func displayName(_ title: String) -> String {
+        switch title {
+        case "web_search": return "搜索网页"
+        case "web_fetch": return "读取网页"
+        case "read": return "读取文件"
+        case "ls": return "列出文件"
+        case "grep": return "搜索文件"
+        case "create_canvas": return "新建画布"
+        case "canvas": return "写入画布"
+        case "canvas.get": return "查看画布"
+        case "canvas.update_text": return "修改文字"
+        case "canvas.rename_block": return "重命名块"
+        case "canvas.set_style": return "调整样式"
+        case "canvas.add_block": return "添加块"
+        case "canvas.delete_block": return "删除块"
+        case "canvas.add_relation": return "添加关系"
+        case "canvas.remove_relation": return "删除关系"
+        case "ask": return "向你确认"
+        case "done": return "收尾"
+        case "parse": return "参数解析"
+        default: return title
+        }
+    }
+
     public static func callSummary(_ call: ToolCall) -> String {
         func text(_ key: String) -> String? { call[key]?.stringValue }
         switch call.tool {

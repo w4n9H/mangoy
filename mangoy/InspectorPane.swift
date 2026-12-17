@@ -234,8 +234,9 @@ private struct OutputView: View {
 
 // MARK: - 单条步骤
 
-/// 左边一条竖线，右边一行「› 名字 参数摘要 ……… 392ms」；
-/// 可展开的（思考全文 / 工具结果）点一下展开，默认收起。
+/// 左边一条竖线标状态，右边一行「工具名 ……… 失败 392ms ›」；
+/// 右栏太窄，收起时只留工具名、是否失败、耗时——搜了什么 / 抓了哪个 URL 收进展开后的详情里。
+/// 成功的行不盖章（没标记就是成了），失败挂一个小「失败」标；可展开的点一下展开，默认收起。
 private struct TraceRow: View {
     let entry: TraceEntry
     @State private var expanded = false
@@ -267,30 +268,23 @@ private struct TraceRow: View {
             guard entry.isExpandable else { return }
             withAnimation(MangoTheme.Motion.fast) { expanded.toggle() }
         } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Group {
-                    if entry.status == .running {
-                        ProgressView().controlSize(.mini)
-                    } else if entry.isExpandable {
-                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                            .font(MangoType.micro)
-                    } else {
-                        Color.clear.frame(width: 8, height: 8)
-                    }
+            HStack(spacing: 6) {
+                if entry.status == .running {
+                    ProgressView().controlSize(.mini)
                 }
-                .frame(width: 10, alignment: .leading)
-
-                Text(entry.title)
+                Text(displayTitle)
                     .font(entry.kind == .tool ? MangoType.metaMedium : MangoType.meta)
                     .foregroundStyle(titleColor)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
-                if !entry.summary.isEmpty {
-                    Text(entry.summary)
-                        .font(MangoType.meta)
-                        .foregroundStyle(MangoTheme.textTertiary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                if entry.status == .failed {
+                    Text("失败")
+                        .font(MangoType.micro)
+                        .foregroundStyle(MangoTheme.warning)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(MangoTheme.warningSoft))
+                        .fixedSize()
                 }
                 Spacer(minLength: 4)
                 if let duration = entry.durationText {
@@ -299,26 +293,61 @@ private struct TraceRow: View {
                         .foregroundStyle(MangoTheme.textTertiary)
                         .layoutPriority(1)
                 }
+                if entry.isExpandable {
+                    Image(systemName: "chevron.right")
+                        .font(MangoType.micro)
+                        .foregroundStyle(MangoTheme.textMuted)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(entry.kind == .thinking ? "点开看思考内容" : (entry.isExpandable ? "点开看结果" : ""))
+        .help(helpText)
+    }
+
+    private var displayTitle: String {
+        entry.kind == .tool ? TraceFormatter.displayName(entry.title) : entry.title
     }
 
     private var titleColor: AnyShapeStyle {
         entry.status == .failed ? AnyShapeStyle(MangoTheme.warning) : AnyShapeStyle(MangoTheme.textPrimary)
     }
 
+    private var helpText: String {
+        let hint: String
+        if entry.kind == .thinking {
+            hint = entry.isExpandable ? "点开看思考内容" : ""
+        } else if entry.isExpandable {
+            hint = "点开看结果"
+        } else {
+            hint = entry.summary
+        }
+        guard entry.kind == .tool, entry.title != displayTitle else { return hint }
+        return hint.isEmpty ? entry.title : "\(entry.title) · \(hint)"
+    }
+
+    /// 展开后：参数摘要（搜了什么 / 哪个 URL）在上，结果或思考全文在下。
     private var detailBox: some View {
-        Text(entry.detail)
-            .font(MangoType.meta)
-            .foregroundStyle(MangoTheme.textSecondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.sm)
-                .fill(MangoTheme.surfaceRaised))
+        VStack(alignment: .leading, spacing: 4) {
+            if !entry.summary.isEmpty {
+                Text(entry.summary)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            if !entry.detail.isEmpty {
+                Text(entry.detail)
+                    .font(MangoType.meta)
+                    .foregroundStyle(MangoTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.sm)
+            .fill(MangoTheme.surfaceRaised))
     }
 }
