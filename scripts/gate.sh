@@ -24,9 +24,10 @@ fi
 export DEVELOPER_DIR="$DEV"
 
 LOG="${MANGOY_GATE_LOG:-/tmp/mangoy-gate.log}"
-# 产物留在项目内 build/：门禁验的二进制和手动 open 的必须是同一个，
-# 否则「门禁绿了但界面没变」这种假象每次都要重新排查（已踩：改完 fit 仍显示旧行为）。
-DD="${MANGOY_GATE_DD:-$ROOT/build}"
+# 产物留在项目内的隐藏目录 `.build-app/`（Spotlight 不索引隐藏目录；`.metadata_never_index`
+# 对普通目录在近版 macOS 已无效），并保留 `build -> .build-app` 软链让旧路径与脚本继续可用。
+# 门禁验的二进制和手动打开必须是同一个，否则「门禁绿了但界面没变」的假象每次都要重新排查。
+DD="${MANGOY_GATE_DD:-$ROOT/.build-app}"
 APP="$DD/Build/Products/Debug/mangoy.app"
 : > "$LOG"
 FAILED=0

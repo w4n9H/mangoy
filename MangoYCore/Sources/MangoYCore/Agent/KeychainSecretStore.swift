@@ -9,7 +9,13 @@ import Security
 /// ⚠️ service 必须与 MangoX（`com.mangox.vault`）不同 —— 两个 App 撞同一个 service/account
 /// 会互相覆盖同一个凭据条目，而且**谁都不会报错**。
 public final class KeychainSecretStore: SecretStore {
-    public static let service = "cn.mangoy.secrets"
+    /// Debug 包（`moofs.mangoy.dev`）走 `cn.mangoy.dev.secrets`：开发/走查里输 key 不会覆盖正式包的凭据。
+    public static var service: String {
+        #if DEBUG
+        if Bundle.main.bundleIdentifier == "moofs.mangoy.dev" { return "cn.mangoy.dev.secrets" }
+        #endif
+        return "cn.mangoy.secrets"
+    }
     public static let account = "v1"
 
     private var cache: [String: String]?

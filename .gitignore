@@ -11,6 +11,8 @@ xcuserdata/
 
 # 构建产物
 build/
+/.build-app/
+/build
 DerivedData/
 # xcodebuild -derivedDataPath out 的老习惯产物；scripts/gate.sh 默认落 /tmp，这条是兜底
 out/

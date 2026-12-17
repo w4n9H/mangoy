@@ -13,9 +13,16 @@ public struct EventLog: Sendable {
         self.root = root
     }
 
-    /// 默认根目录 `~/.mangoy`
+    /// 默认根目录 `~/.mangoy`。Debug 包（bundle id `moofs.mangoy.dev`，与正式包隔离）
+    /// 落 `~/.mangoy-dev` —— 开发/走查直接启动也不会碰用户的正式库。
     public static var defaultRoot: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".mangoy", isDirectory: true)
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        #if DEBUG
+        if Bundle.main.bundleIdentifier == "moofs.mangoy.dev" {
+            return home.appendingPathComponent(".mangoy-dev", isDirectory: true)
+        }
+        #endif
+        return home.appendingPathComponent(".mangoy", isDirectory: true)
     }
 
     public func canvasDirectory(_ canvasID: CanvasID) -> URL {
