@@ -37,6 +37,39 @@ final class CanvasLayoutPackerTests: XCTestCase {
         XCTAssertEqual(CanvasLayoutPacker.columnCount(for: 8), 2)
         XCTAssertEqual(CanvasLayoutPacker.columnCount(for: 9), 3)
         XCTAssertEqual(CanvasLayoutPacker.columnCount(for: 12), 3)
+        XCTAssertEqual(CanvasLayoutPacker.columnCount(for: 13), 4)
+        XCTAssertEqual(CanvasLayoutPacker.columnCount(for: 17), 5)
+        XCTAssertEqual(CanvasLayoutPacker.columnCount(for: 20), 5)
+        XCTAssertEqual(CanvasLayoutPacker.columnCount(for: 24), 6, "最多 6 列")
+    }
+
+    /// 20 块复杂画布：排版能摊开，不溢出、不重叠。
+    func testTwentyBlocksFitWithoutOverlap() {
+        let sections = draft(20).sections
+        let result = CanvasLayoutPacker.pack(sections: sections, canvas: canvas)
+        XCTAssertFalse(result.overflowed, "20 块在标准画布 6 列内该放得下")
+        for i in result.frames.indices {
+            XCTAssertTrue(result.frames[i].isInside(canvasSize: canvas), "第 \(i) 块出界: \(result.frames[i])")
+            for j in result.frames.indices where j > i {
+                XCTAssertFalse(result.frames[i].cgRect.intersects(result.frames[j].cgRect),
+                               "第 \(i) 与第 \(j) 块重叠")
+            }
+        }
+    }
+
+    /// 内容多到标准画布装不下：`DraftComposer.plan` 把画布撑大（封顶 maxSize），不把块夹重叠。
+    func testDenseDraftGrowsCanvasInsteadOfOverflowing() {
+        let long = String(repeating: "字", count: 400)
+        let sections = (0..<20).map { _ in section(long) }
+        let dense = CanvasDraft(title: "内容很多", sections: sections, relations: [])
+        let plan = DraftComposer.plan(dense, sources: [])
+        XCTAssertGreaterThan(plan.size.height, CanvasDefaults.size.height, "该把画布撑高")
+        XCTAssertLessThanOrEqual(plan.size.width, CanvasDefaults.maxSize.width)
+        XCTAssertLessThanOrEqual(plan.size.height, CanvasDefaults.maxSize.height)
+        XCTAssertFalse(plan.layout.overflowed, "撑大之后不该溢出")
+        for frame in plan.layout.frames {
+            XCTAssertTrue(frame.isInside(canvasSize: plan.size), "块出界: \(frame) in \(plan.size)")
+        }
     }
 
     func testLeadSpansAllColumnsAndSitsFirst() throws {

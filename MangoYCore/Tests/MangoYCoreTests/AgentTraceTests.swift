@@ -29,28 +29,28 @@ final class AgentTraceTests: XCTestCase {
     }
 
     func testToolRowNamesAndSummariesForLoopCalls() throws {
-        let call = try ToolCallParser.parse(#"{"tool":"canvas","type":"update_text","block":"b2","text":"12345"}"#)
+        let call = try ToolCallParser.parse(name: "canvas", arguments: #"{"type":"update_text","block":"b2","text":"12345"}"#)
         XCTAssertEqual(TraceFormatter.callName(call), "canvas.update_text")
         XCTAssertEqual(TraceFormatter.callSummary(call), "b2 · 5 字")
     }
 
     func testRelationSummaryShowsBothEndsAndLabel() throws {
-        let call = try ToolCallParser.parse(#"{"tool":"canvas","type":"add_relation","from":"b2","to":"b5","label":"extends"}"#)
+        let call = try ToolCallParser.parse(name: "canvas", arguments: #"{"type":"add_relation","from":"b2","to":"b5","label":"extends"}"#)
         XCTAssertEqual(TraceFormatter.callName(call), "canvas.add_relation")
         XCTAssertEqual(TraceFormatter.callSummary(call), "加 b2→b5 · extends")
     }
 
     func testSearchAndReadSummaries() throws {
-        let search = try ToolCallParser.parse(#"{"tool":"search","query":"Doris compaction 排查"}"#)
+        let search = try ToolCallParser.parse(name: "search", arguments: #"{"query":"Doris compaction 排查"}"#)
         XCTAssertEqual(TraceFormatter.callName(search), "web_search")
         XCTAssertEqual(TraceFormatter.callSummary(search), "Doris compaction 排查")
 
-        let read = try ToolCallParser.parse(#"{"tool":"read","path":"~/a.md","offset":60,"limit":120}"#)
+        let read = try ToolCallParser.parse(name: "read", arguments: #"{"path":"~/a.md","offset":60,"limit":120}"#)
         XCTAssertEqual(TraceFormatter.callSummary(read), "~/a.md · 从第 60 行起")
     }
 
     func testAddBlockSummaryMentionsAnchorAndKind() throws {
-        let call = try ToolCallParser.parse(#"{"tool":"canvas","type":"add_block","after":"b6","kind":"docSummary","title":"预算","text":"1234"}"#)
+        let call = try ToolCallParser.parse(name: "canvas", arguments: #"{"type":"add_block","after":"b6","kind":"docSummary","title":"预算","text":"1234"}"#)
         XCTAssertEqual(TraceFormatter.callSummary(call), "after b6 · docSummary 「预算」 · 4 字")
     }
 }

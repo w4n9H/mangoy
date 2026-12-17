@@ -76,7 +76,8 @@ struct MangoYApp: App {
             }
             // 系统「全选」占着 ⌘A 且优先，只能整组替换掉 pasteboard 才能拿到这个键。
             // 代价：菜单栏这几个不再是系统项 —— 一律靠 `routeEdit` 转发给第一响应者
-            // （块编辑器、设置页的 key 输入框都是 NSTextView），没有文本焦点才走画布语义。
+            // （块编辑器、输入条、搜索框、设置页的 key 输入框都是 NSTextView），没有文本焦点才走画布语义。
+            // 主窗点非文本控件时由 `FieldFocusResetter` 收回字段编辑器焦点，避免旧字段吃掉画布 ⌘C。
             CommandGroup(replacing: .pasteboard) {
                 // ⚠️ 这四项**一律不挂 `.disabled`**：`enabled` 跟着"第一响应者是不是文本控件"变的写法
                 //    实测不刷新 —— 点进设置页的 key 输入框后，菜单项仍是 disabled，⌘V 直接被吞

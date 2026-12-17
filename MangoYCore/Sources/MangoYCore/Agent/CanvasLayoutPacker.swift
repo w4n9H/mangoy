@@ -10,6 +10,7 @@ import Foundation
 /// 2. 块视图量出真实高度后，用实测值重算 y（行高 = 本行最高块 + 行距 36），**一次 setFrames**。
 ///
 /// 变的是高度，不变的是列：列宽只按画布宽度选（340 → 300 → 260），**从不缩字号**。
+/// 块多（15–20+）时按每列约 4 块加列，画布装不下再由 `fittedCanvas` 撑大（上限 `CanvasDefaults.maxSize`）。
 public enum CanvasLayoutPacker {
 
     public static let columnWidths: [CGFloat] = [340, 300, 260]
@@ -23,6 +24,7 @@ public enum CanvasLayoutPacker {
     static let textInset: CGFloat = 28
     /// 中文一字 13pt（`fontScale: medium` 下正文约 13）
     static let charWidth: CGFloat = 13
+    public static let maxColumns = 6
 
     public struct Result: Hashable, Sendable {
         /// 与输入 sections **同序**（排版顺序在 `order` 里）
@@ -33,14 +35,16 @@ public enum CanvasLayoutPacker {
         public var columnWidth: CGFloat
         /// 高度是估的还是实测的
         public var estimated: Bool
-        /// 内容超出画布（只夹进界内，不缩字号 —— UI 该提示"块太多")
+        /// 内容超出画布（只夹进界内，不缩字号 —— UI 该提示"块太多"）
         public var overflowed: Bool
+        /// 未夹进界内前的内容占位（两倍边距 + 总列宽 / 内容底边 + 下边距）
+        public var contentSize: Size
     }
 
+    /// 每列约 4 块（1–4 → 1 列、5–8 → 2 列…），最多 6 列 —— 15–20 块也能摊得开。
     public static func columnCount(for count: Int) -> Int {
-        if count <= 4 { return 1 }
-        if count <= 8 { return 2 }
-        return 3
+        guard count > 4 else { return 1 }
+        return min(maxColumns, Int((Double(count) / 4).rounded(.up)))
     }
 
     /// §4.4 的顺序：`lead` 永远第一块；`claim` / `citation` 靠后（结论与出处垫底比夹在中间好读）。
@@ -74,6 +78,16 @@ public enum CanvasLayoutPacker {
         return width
     }
 
+    /// 画布装不下内容时就地撑大（宽高各自取 max，封顶 `CanvasDefaults.maxSize`）。
+    public static func fittedCanvas(sections: [CanvasDraft.Section], desired: Size) -> Size {
+        guard !sections.isEmpty else { return desired }
+        let probe = pack(sections: sections, canvas: desired)
+        guard probe.overflowed else { return desired }
+        let width = min(max(desired.width, probe.contentSize.width.rounded(.up)), CanvasDefaults.maxSize.width)
+        let height = min(max(desired.height, probe.contentSize.height.rounded(.up)), CanvasDefaults.maxSize.height)
+        return Size(width: width, height: height)
+    }
+
     /// - Parameters:
     ///   - measuredHeights: 第二趟传实测高度（与 `sections` 同序）；`nil` = 第一趟估算
     public static func pack(sections: [CanvasDraft.Section],
@@ -81,7 +95,8 @@ public enum CanvasLayoutPacker {
                             measuredHeights: [CGFloat]? = nil) -> Result {
         guard !sections.isEmpty else {
             return Result(frames: [], order: [], columns: 1,
-                          columnWidth: columnWidths[0], estimated: true, overflowed: false)
+                          columnWidth: columnWidths[0], estimated: true, overflowed: false,
+                          contentSize: Size(width: margin * 2, height: margin * 2))
         }
 
         let columns = columnCount(for: sections.count)
@@ -133,14 +148,15 @@ public enum CanvasLayoutPacker {
         }
 
         let bottom = frames.map(\.maxY).max() ?? 0
-        let overflowed = bottom + margin > canvas.height
-            || margin * 2 + spanWidth > canvas.width
+        let contentSize = Size(width: margin * 2 + spanWidth, height: bottom + margin)
+        let overflowed = bottom + margin > canvas.height || margin * 2 + spanWidth > canvas.width
         if overflowed {
             // 只夹进界内（块不能被拖出画布，命令层也会拒）；重叠是超载的必然结果，UI 要提示
             frames = frames.map { $0.clamped(to: canvas) }
         }
         return Result(frames: frames, order: order, columns: columns,
-                      columnWidth: width, estimated: measuredHeights == nil, overflowed: overflowed)
+                      columnWidth: width, estimated: measuredHeights == nil, overflowed: overflowed,
+                      contentSize: contentSize)
     }
 
     /// 把 `count` 个块均衡分到 `columns` 列（前 rem 列各多一个）

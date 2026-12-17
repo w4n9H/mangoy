@@ -4,6 +4,8 @@ import Foundation
 /// 模型偶尔带 ```json 围栏或前后说一句话，剥掉就行；但字段名/类型一个都不能含糊。
 public enum LoopTool: String, Hashable, Sendable, CaseIterable {
     case canvas
+    /// 当前画布还没有块时，一次性写出一整张新画布（结构同 `CanvasDraft`）。
+    case createCanvas = "create_canvas"
     case read
     case ls
     case grep
@@ -12,9 +14,6 @@ public enum LoopTool: String, Hashable, Sendable, CaseIterable {
     case ask
     /// 结束。提示词教的是 `{"tool":"done","summary":"…"}`；`{"tool":"canvas","type":"done"}` 也认。
     case done
-
-    /// 只读画布、不写：`get` 单独计入 get 预算
-    var isCanvas: Bool { self == .canvas }
 }
 
 public struct ToolCall: Hashable, Sendable {
@@ -81,6 +80,52 @@ public enum JSONValue: Hashable, Sendable {
     }
 }
 
+// MARK: - JSONValue 编解码（tools 的 parameters 用 JSONValue 声明）
+
+extension JSONValue: Codable {
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() { self = .null; return }
+        if let value = try? container.decode(Bool.self) { self = .bool(value); return }
+        if let value = try? container.decode(Int.self) { self = .int(value); return }
+        if let value = try? container.decode(Double.self) { self = .double(value); return }
+        if let value = try? container.decode(String.self) { self = .string(value); return }
+        if let value = try? container.decode([JSONValue].self) { self = .array(value); return }
+        if let value = try? container.decode([String: JSONValue].self) { self = .object(value); return }
+        throw DecodingError.dataCorruptedError(in: container, debugDescription: "无法解析 JSONValue")
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .string(let value):
+            var c = encoder.singleValueContainer(); try c.encode(value)
+        case .int(let value):
+            var c = encoder.singleValueContainer(); try c.encode(value)
+        case .double(let value):
+            var c = encoder.singleValueContainer(); try c.encode(value)
+        case .bool(let value):
+            var c = encoder.singleValueContainer(); try c.encode(value)
+        case .null:
+            var c = encoder.singleValueContainer(); try c.encodeNil()
+        case .array(let list):
+            var c = encoder.unkeyedContainer()
+            for item in list { try c.encode(item) }
+        case .object(let dict):
+            var c = encoder.container(keyedBy: DynamicCodingKey.self)
+            for key in dict.keys.sorted() {
+                try c.encode(dict[key], forKey: DynamicCodingKey(stringValue: key)!)
+            }
+        }
+    }
+}
+
+private struct DynamicCodingKey: CodingKey {
+    var stringValue: String
+    var intValue: Int?
+    init?(stringValue: String) { self.stringValue = stringValue; self.intValue = nil }
+    init?(intValue: Int) { self.stringValue = String(intValue); self.intValue = intValue }
+}
+
 // MARK: - 错误
 
 /// 回喂给模型的错误码。**前 8 个是 §6 定的语义码**，其余是格式/访问闸的码。
@@ -89,11 +134,14 @@ public enum ToolErrorCode: String, Hashable, Sendable {
     case unknownBlock = "unknown_block"
     case invalidEnum = "invalid_enum"
     case textTooLong = "text_too_long"
-    case bodyTooLong = "body_too_long"
     case relationDuplicate = "relation_duplicate"
     case relationSelf = "relation_self"
     case outsideCanvas = "outside_canvas"
     case budgetExceeded = "budget_exceeded"
+    // create_canvas / canvas
+    case canvasInvalid = "canvas_invalid"
+    case canvasExists = "canvas_exists"
+    case noCanvas = "no_canvas"
     // 格式（模型改了就能过）
     case notJSON = "not_json"
     case unknownTool = "unknown_tool"
@@ -129,46 +177,31 @@ public struct ToolFailure: Error, Hashable, Sendable, LocalizedError {
 
 public enum ToolCallParser {
 
-    /// 从模型这一步的输出里解出一个 `ToolCall`。剥 ```json 围栏、前后多余的话。
-    public static func parse(_ raw: String) throws -> ToolCall {
-        let body = firstJSONObject(in: raw)
-        guard !body.isEmpty else {
-            throw ToolFailure(code: .notJSON, message: "这一步的输出里没有 JSON 对象",
-                              hint: "只输出一个 JSON 对象，形如 {\"tool\":\"canvas\",\"type\":\"get\",\"block\":\"b1\"}")
+    /// 把原生 `tool_call` 的 `function.name` + `function.arguments` 解成本地 `ToolCall`。
+    /// 工具名与参数 schema 由请求的 `tools` 字段下发（见 `AgentToolSchemas`），这里只做解码与枚举校验。
+    public static func parse(name: String, arguments: String) throws -> ToolCall {
+        guard let tool = LoopTool(rawValue: name) else {
+            let allowed = LoopTool.allCases.map(\.rawValue).joined(separator: " / ")
+            throw ToolFailure(code: .unknownTool, message: "工具 `\(name)` 不认识", hint: "只能用 \(allowed)")
         }
-        guard let data = body.data(using: .utf8),
+        let trimmed = arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return ToolCall(tool: tool, fields: [:]) }
+        guard let data = trimmed.data(using: .utf8),
               let any = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
-            throw ToolFailure(code: .notJSON, message: "不是合法 JSON",
-                              hint: "只输出一个 JSON 对象，不要解释、不要围栏")
+            throw ToolFailure(code: .notJSON, message: "`arguments` 不是合法 JSON",
+                              hint: "参数必须是 JSON 对象（形状见请求里的 tools schema）")
         }
         guard let object = any as? [String: Any] else {
-            throw ToolFailure(code: .notJSON, message: "顶层必须是对象 `{...}`", hint: nil)
-        }
-        guard let rawTool = object["tool"] as? String else {
-            throw ToolFailure(code: .missingField, message: "缺 `tool`", hint: "写 \"tool\":\"canvas|read|ls|grep|search|fetch|ask|done\"")
-        }
-        guard let tool = LoopTool(rawValue: rawTool) else {
-            let allowed = LoopTool.allCases.map(\.rawValue).joined(separator: " / ")
-            throw ToolFailure(code: .unknownTool, message: "`tool` 的取值 `\(rawTool)` 不认识",
-                              hint: "只能用 \(allowed)")
+            throw ToolFailure(code: .notJSON, message: "`arguments` 顶层必须是对象 `{...}`", hint: nil)
         }
         var fields: [String: JSONValue] = [:]
-        for (key, value) in object where key != "tool" {
+        for (key, value) in object {
             guard let converted = JSONValue.from(value) else {
                 throw ToolFailure(code: .wrongType, message: "字段 `\(key)` 的值类型不支持", hint: nil)
             }
             fields[key] = converted
         }
         return ToolCall(tool: tool, fields: fields)
-    }
-
-    /// 取 `}` 到 `{` 的最大区间（容忍前后的话与围栏）。
-    static func firstJSONObject(in raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let start = trimmed.firstIndex(of: "{"),
-              let end = trimmed.lastIndex(of: "}"),
-              start < end else { return "" }
-        return String(trimmed[start...end])
     }
 
     /// 把 op 的 `fields` 渲染回一行 JSON（回喂给模型用）。

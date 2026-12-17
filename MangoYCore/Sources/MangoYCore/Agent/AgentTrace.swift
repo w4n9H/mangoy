@@ -95,6 +95,7 @@ public enum TraceFormatter {
     public static func toolName(_ tool: LoopTool) -> String {
         switch tool {
         case .canvas: return "canvas"
+        case .createCanvas: return "create_canvas"
         case .read: return "read"
         case .ls: return "ls"
         case .grep: return "grep"
@@ -145,6 +146,11 @@ public enum TraceFormatter {
             default:
                 return ""
             }
+        case .createCanvas:
+            let title = text("title").map { "「\($0)」" } ?? ""
+            let sections = call["sections"]?.arrayValue?.count ?? 0
+            let relations = call["relations"]?.arrayValue?.count ?? 0
+            return "\(title) · \(sections) 块 · \(relations) 关系"
         case .read:
             let path = text("path") ?? ""
             if let offset = call["offset"]?.intValue {

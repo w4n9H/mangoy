@@ -1098,28 +1098,17 @@ final class WorkspaceModel: ObservableObject {
     /// ⚠️ 判据**不能**是 `editingBlock != nil`：那是"画布块正在编辑"，而设置窗里根本没有块 ——
     ///    原实现这么写，⌘V 在设置页被整条吞掉（boss:「这个 api key 的输入框都不支持复制，你想我手打吗」）。
     ///    块编辑器和字段编辑器都是 `NSTextView`（field editor 是窗口借用的那个）。
+    /// ⚠️ 判据也**不能**是"有选中文本才让路"：输入条 / 搜索框里光标没框选时（空框按 ⌘V 最典型）
+    ///    会被退回画布语义，⌘C/⌘X/⌘V/⌘A 全失效（boss:「输入框只能右键复制」）。
+    ///    恒转发的代价：点过文本字段再点画布，field editor 还是第一响应者 —— 由主窗的
+    ///    `FieldFocusResetter` 在点非文本控件时收回焦点，保证这里的判据与真实输入焦点一致。
     /// ⚠️ 用 `NSApplication.shared` 而不是 `NSApp`：`NSApp` 是 `NSApplication!`，而菜单（Commands）
     ///    在场景装配阶段就会被求值，那时 `NSApp` 还没赋值 —— 强解包直接 `Fatal error`（启动即崩）。
     func routeEdit(_ selector: Selector, fallback: @escaping () -> Void) {
-        // ⚠️ 只看"是 NSTextView"不够：主窗启动时库面板的搜索框会拿到第一响应者，
-        //    它同样是个 NSTextView 字段编辑器 —— 块选中着按 ⌘C 会被转给那个空搜索框，
-        //    画布拷贝静默丢（实测剪贴板为空）。判据按三条优先级：
-        let keyWindow = NSApplication.shared.keyWindow
-        if let responder = keyWindow?.firstResponder as? NSTextView, responder.responds(to: selector) {
-            // ① 块正在编辑：⌘A/⌘C/⌘X/⌘V 全是文本语义，直接给它
-            if editingBlock != nil {
-                NSApplication.shared.sendAction(selector, to: responder, from: nil)
-                return
-            }
-            // ② 设置窗里的字段：整窗没有画布，任何字段都该拿到
-            // ③ 主窗里的字段（库搜索 / 画布内查找）：**有选中文本**才让路，否则把动作留给画布
-            if responder.isFieldEditor {
-                let inSettings = keyWindow?.identifier?.rawValue.contains("SwiftUI_Settings") ?? false
-                if inSettings || responder.selectedRange().length > 0 {
-                    NSApplication.shared.sendAction(selector, to: responder, from: nil)
-                    return
-                }
-            }
+        if let responder = NSApplication.shared.keyWindow?.firstResponder as? NSTextView,
+           responder.responds(to: selector) {
+            NSApplication.shared.sendAction(selector, to: responder, from: nil)
+            return
         }
         fallback()
     }

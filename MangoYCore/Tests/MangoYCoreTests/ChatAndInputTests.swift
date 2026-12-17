@@ -82,6 +82,73 @@ final class ChatClientTests: XCTestCase {
         XCTAssertEqual((json.sentJSON()["response_format"] as? [String: Any])?["type"] as? String, "json_object")
     }
 
+    func testToolsAreSentAsNativeFunctionSchemas() async throws {
+        let http = FakeHTTP(reply)
+        let schema = ToolSchema(name: "fetch", description: "读网页", parameters: [
+            "type": .string("object"),
+            "properties": .object(["url": .object(["type": .string("string")])]),
+            "required": .array([.string("url")]),
+            "additionalProperties": .bool(false),
+        ])
+        _ = try await client(http).complete([], options: .init(tools: [schema]))
+        let json = http.sentJSON()
+        let tools = json["tools"] as? [[String: Any]]
+        XCTAssertEqual(tools?.count, 1)
+        XCTAssertEqual(tools?.first?["type"] as? String, "function")
+        let function = tools?.first?["function"] as? [String: Any]
+        XCTAssertEqual(function?["name"] as? String, "fetch")
+        XCTAssertEqual(function?["description"] as? String, "读网页")
+        let parameters = function?["parameters"] as? [String: Any]
+        XCTAssertEqual(parameters?["type"] as? String, "object")
+        XCTAssertEqual(parameters?["required"] as? [String], ["url"])
+        XCTAssertEqual(parameters?["additionalProperties"] as? Bool, false)
+    }
+
+    func testNoToolsFieldWhenToolsEmpty() async throws {
+        let http = FakeHTTP(reply)
+        _ = try await client(http).complete([], options: .init())
+        XCTAssertNil(http.sentJSON()["tools"])
+    }
+
+    func testParsesNativeToolCalls() async throws {
+        let body = #"""
+        {"model":"deepseek-flash","choices":[{"message":{"role":"assistant","content":"","reasoning_content":"要读页面",
+        "tool_calls":[{"id":"call_1","type":"function","function":{"name":"fetch","arguments":"{\"url\":\"https://example.com\"}"}},
+                      {"id":"call_2","type":"function","function":{"name":"done","arguments":"{}"}}]}}],
+         "usage":{"prompt_tokens":10,"completion_tokens":5}}
+        """#
+        let result = try await client(FakeHTTP(body)).complete([], options: .init())
+        XCTAssertEqual(result.content, "")
+        XCTAssertEqual(result.reasoning, "要读页面")
+        XCTAssertEqual(result.toolCalls, [
+            ChatToolCall(id: "call_1", name: "fetch", arguments: #"{"url":"https://example.com"}"#),
+            ChatToolCall(id: "call_2", name: "done", arguments: "{}"),
+        ])
+    }
+
+    func testToolLoopMessagesRoundTripNativeFields() async throws {
+        let http = FakeHTTP(#"{"choices":[{"message":{"role":"assistant","content":"","reasoning_content":"想","tool_calls":[{"id":"call_1","type":"function","function":{"name":"fetch","arguments":"{\"url\":\"https://a.com\"}"}}]}}]}"#)
+        let messages = [
+            ChatMessage(role: .user, content: "hi"),
+            ChatMessage(toolCalls: [ChatToolCall(id: "call_1", name: "fetch", arguments: #"{"url":"https://a.com"}"#)],
+                        content: "", reasoning: "想"),
+            ChatMessage(toolCallID: "call_1", content: #"{"ok":true}"#),
+        ]
+        _ = try await client(http).complete(messages, options: .init())
+        let sent = http.sentJSON()["messages"] as? [[String: Any]] ?? []
+        XCTAssertEqual(sent.count, 3)
+        XCTAssertNil(sent[0]["reasoning_content"])
+        XCTAssertEqual(sent[1]["role"] as? String, "assistant")
+        XCTAssertEqual(sent[1]["reasoning_content"] as? String, "想")
+        let calls = sent[1]["tool_calls"] as? [[String: Any]]
+        XCTAssertEqual(calls?.first?["id"] as? String, "call_1")
+        XCTAssertEqual(calls?.first?["type"] as? String, "function")
+        XCTAssertEqual((calls?.first?["function"] as? [String: Any])?["name"] as? String, "fetch")
+        XCTAssertEqual(sent[2]["role"] as? String, "tool")
+        XCTAssertEqual(sent[2]["tool_call_id"] as? String, "call_1")
+        XCTAssertEqual(sent[2]["content"] as? String, #"{"ok":true}"#)
+    }
+
     func testEmptyChoicesIsDecodingError() async {
         let http = FakeHTTP(#"{"choices":[]}"#)
         do {
@@ -131,117 +198,39 @@ final class DeepSeekPricingTests: XCTestCase {
     }
 }
 
-// MARK: - 输入识别
-
-final class InputClassifierTests: XCTestCase {
-
-    func testSingleURL() {
-        XCTAssertEqual(InputClassifier.classify("https://mp.weixin.qq.com/s/abc"), .url("https://mp.weixin.qq.com/s/abc"))
-        XCTAssertEqual(InputClassifier.classify("  http://example.com/a?b=1  "), .url("http://example.com/a?b=1"))
-    }
-
-    /// 带空格的 URL 会被判成主题 —— §6.1 明说"识别错时用户能立刻看懂"
-    func testURLWithSpacesFallsBackToTopic() {
-        XCTAssertEqual(InputClassifier.classify("https://example.com/a b"), .topic("https://example.com/a b"))
-        XCTAssertEqual(InputClassifier.classify("看看 https://example.com"), .topic("看看 https://example.com"))
-    }
-
-    func testExistingDocumentPath() {
-        let path = "/tmp/mangoy-classify.md"
-        FileManager.default.createFile(atPath: path, contents: Data("# 标题".utf8))
-        defer { try? FileManager.default.removeItem(atPath: path) }
-        XCTAssertEqual(InputClassifier.classify(path), .file(URL(fileURLWithPath: path)))
-    }
-
-    func testMissingOrWrongExtensionIsNotAFile() {
-        XCTAssertEqual(InputClassifier.classify("/tmp/does-not-exist.md"), .topic("/tmp/does-not-exist.md"))
-        let path = "/tmp/mangoy-classify.png"
-        FileManager.default.createFile(atPath: path, contents: Data([0x89]))
-        defer { try? FileManager.default.removeItem(atPath: path) }
-        XCTAssertEqual(InputClassifier.classify(path), .topic(path))
-    }
-
-    func testPastedMarkdownIsLongText() {
-        let body = "# 标题\n\n- 第一条\n- 第二条\n" + String(repeating: "正文内容。", count: 60)
-        XCTAssertEqual(InputClassifier.classify(body), .longText(body))
-        XCTAssertEqual(InputClassifier.classify("冰岛人口"), .topic("冰岛人口"))
-        // 短但有结构：还不够长，仍按主题处理（否则一句话带个 - 就当成文档）
-        XCTAssertEqual(InputClassifier.classify("# 标题\n- 一条"), .topic("# 标题\n- 一条"))
-    }
-
-    func testLabelsMatchDocument() {
-        XCTAssertEqual(AgentInput.url("https://a.com").label, "网页")
-        XCTAssertEqual(AgentInput.file(URL(fileURLWithPath: "/a.md")).label, "文档")
-        XCTAssertEqual(AgentInput.longText("x").label, "长文")
-        XCTAssertEqual(AgentInput.topic("x").label, "主题")
-    }
-}
-
-// MARK: - 选页与提示词
-
-final class PagePickerTests: XCTestCase {
-
-    private func hit(_ url: String, score: Double?, authority: Int?) -> SearchHit {
-        SearchHit(title: url, url: url, summary: "", score: score, authority: authority)
-    }
-
-    func testFiltersByAuthorityOrScore() {
-        let hits = [hit("https://a", score: 0.4, authority: 1),
-                    hit("https://b", score: 2.0, authority: 1),
-                    hit("https://c", score: nil, authority: 4)]
-        let picked = PagePicker.pick(from: hits)
-        // 过滤看"权威 ≥3 或 分数 ≥1.5"，排序只看分数降序（权威高但没分的不许插队）
-        XCTAssertEqual(picked.map(\.url), ["https://b", "https://c"], "低权威低分那条要滤掉")
-    }
-
-    func testSortsByScoreThenDedupesThenLimits() {
-        let hits = [hit("https://a", score: 1.5, authority: 0),
-                    hit("https://b", score: 3.0, authority: 0),
-                    hit("https://a", score: 2.5, authority: 0),
-                    hit("https://c", score: 1.6, authority: 0),
-                    hit("https://d", score: 1.7, authority: 0)]
-        let picked = PagePicker.pick(from: hits)
-        XCTAssertEqual(picked.map(\.url), ["https://b", "https://a", "https://d"], "降序 + 去重 + 取 3")
-    }
-
-    func testNoHitsIsEmpty() {
-        XCTAssertTrue(PagePicker.pick(from: []).isEmpty)
-    }
-}
+// MARK: - 提示词
 
 final class AgentPromptsTests: XCTestCase {
 
-    func testDraftPromptCarriesSchemaAndRules() {
-        let messages = AgentPrompts.draftMessages(request: "冰岛人口",
-                                                  materials: [AgentMaterial(title: "维基", url: "https://x", text: "39 万人")])
-        XCTAssertEqual(messages.count, 2)
-        let system = messages[0].content
-        for key in ["\"title\"", "\"sections\"", "\"relations\"", "lead", "supports", "不要表格"] {
-            XCTAssertTrue(system.contains(key), "提示词缺 \(key)")
+    func testSystemPromptPointsAtToolsFieldAndTeachesCanvas() {
+        let system = AgentPrompts.system
+        for key in ["`tools`", "create_canvas", "fetch", "search", "read",
+                    "各 10 次以内", "lead", "supports", "不要表格", "unknown_field", "20 块"] {
+            XCTAssertTrue(system.contains(key), "system prompt 缺 \(key)")
         }
-        let user = messages[1].content
+        // 工具定义（含参数 schema）只走请求的 tools 字段，不在提示词里手写 JSON 清单
+        XCTAssertFalse(system.contains("## 工具"))
+        XCTAssertFalse(system.contains(#""sections""#))
+        XCTAssertFalse(system.contains(#""relations""#))
+        // 块数由内容决定：不再写死 6–9 块 / 2000 字 / 至少 3 条边
+        XCTAssertFalse(system.contains("2000"))
+        XCTAssertFalse(system.contains("200 字"))
+    }
+
+    func testUserMessageCarriesRawInputAndCanvas() {
+        let user = AgentPrompts.user(input: "https://example.com/a 分析一下这个文章",
+                                     canvas: "画布「x」\n1 块，0 关系",
+                                     prior: "【前情】…")
+        XCTAssertTrue(user.contains("https://example.com/a 分析一下这个文章"), "用户原话原样进 user 消息")
+        XCTAssertTrue(user.contains("【当前画布】"), "有画布时带摘要")
+        XCTAssertTrue(user.contains("【前情】"))
+    }
+
+    func testUserMessageSaysNoCanvasWhenAbsent() {
+        let user = AgentPrompts.user(input: "冰岛人口", canvas: nil)
         XCTAssertTrue(user.contains("冰岛人口"))
-        XCTAssertTrue(user.contains("### 来源 1：维基"))
-        XCTAssertTrue(user.contains("39 万人"))
-    }
-
-    func testMaterialsAreTruncated() {
-        let long = String(repeating: "字", count: AgentMaterial.maxChars + 500)
-        let user = AgentPrompts.draftUser(request: "x", materials: [AgentMaterial(title: "长页", text: long)])
-        XCTAssertTrue(user.contains("…（后略）"))
-        XCTAssertLessThan(user.count, AgentMaterial.maxChars + 500)
-    }
-
-    func testNoMaterialSaysSoInsteadOfFaking() {
-        let user = AgentPrompts.draftUser(request: "x", materials: [])
-        XCTAssertTrue(user.contains("没有检索到任何素材"))
-        XCTAssertTrue(user.contains("不要编造出处"))
-    }
-
-    func testRepairMessagesCarryIssues() {
-        let messages = AgentPrompts.repairMessages(previousJSON: "{}", issues: [.relationsEmpty])
-        XCTAssertEqual(messages.count, 3)
-        XCTAssertTrue(messages[2].content.contains("relations"))
+        XCTAssertTrue(user.contains("没有画布"))
+        XCTAssertTrue(user.contains("create_canvas"))
     }
 }
 
@@ -252,7 +241,7 @@ final class AgentRunSummaryTests: XCTestCase {
     func testListsOnlyWhatActuallyHappened() {
         let text = AgentRunSummary.cancelled(searches: 3, fetches: 0, chats: 1)
         XCTAssertTrue(text.contains("3 次检索"))
-        XCTAssertTrue(text.contains("1 次模型调用"), "规划和成稿都算 chat，不能写成「成稿请求」")
+        XCTAssertTrue(text.contains("1 次模型调用"))
         XCTAssertFalse(text.contains("读取"), "没读过页面就别报 0 次读取")
     }
 
@@ -260,5 +249,77 @@ final class AgentRunSummaryTests: XCTestCase {
         let text = AgentRunSummary.cancelled(searches: 0, fetches: 0, chats: 0)
         XCTAssertTrue(text.contains("已取消"))
         XCTAssertTrue(text.contains("还没发出任何请求"))
+    }
+}
+
+// MARK: - 工具定义（请求 tools）
+
+final class AgentToolSchemasTests: XCTestCase {
+
+    func testCoversEveryLoopToolInOrder() {
+        XCTAssertEqual(AgentToolSchemas.all.map(\.name), LoopTool.allCases.map(\.rawValue))
+        XCTAssertEqual(AgentToolSchemas.all.map(\.name),
+                       ["canvas", "create_canvas", "read", "ls", "grep", "search", "fetch", "ask", "done"])
+        XCTAssertEqual(Set(AgentToolSchemas.all.map(\.name)).count, AgentToolSchemas.all.count)
+    }
+
+    func testEverySchemaIsClosedObjectWithConsistentRequired() throws {
+        for schema in AgentToolSchemas.all {
+            let params = schema.parameters
+            XCTAssertEqual(params["type"]?.stringValue, "object", "\(schema.name) 顶层必须是 object")
+            XCTAssertEqual(params["additionalProperties"]?.boolValue, false, "\(schema.name) 必须关闭额外字段")
+            XCTAssertFalse(schema.description.isEmpty, "\(schema.name) 缺 description")
+            let properties = try XCTUnwrap(params["properties"]?.objectValue, "\(schema.name) 缺 properties")
+            let required = (params["required"]?.arrayValue ?? []).compactMap(\.stringValue)
+            for key in required {
+                XCTAssertNotNil(properties[key], "\(schema.name) required 的 \(key) 没在 properties 里")
+            }
+        }
+    }
+
+    func testCreateCanvasSchemaMatchesDraftShape() throws {
+        let schema = try XCTUnwrap(AgentToolSchemas.all.first { $0.name == "create_canvas" })
+        let params = schema.parameters
+        let required = (params["required"]?.arrayValue ?? []).compactMap(\.stringValue)
+        XCTAssertEqual(required, ["title", "tags", "sections", "relations"])
+        let properties = try XCTUnwrap(params["properties"]?.objectValue)
+
+        let sections = try XCTUnwrap(properties["sections"]?.objectValue)
+        XCTAssertEqual(sections["type"]?.stringValue, "array")
+        let sectionItem = try XCTUnwrap(sections["items"]?.objectValue)
+        let sectionProps = try XCTUnwrap(sectionItem["properties"]?.objectValue)
+        XCTAssertEqual(Set(sectionProps.keys), ["text", "shape", "tint", "role"])
+        XCTAssertEqual(sectionItem["additionalProperties"]?.boolValue, false)
+        XCTAssertEqual(Set((sectionItem["required"]?.arrayValue ?? []).compactMap(\.stringValue)),
+                       ["text", "shape", "tint", "role"])
+        XCTAssertEqual(sectionProps["shape"]?.objectValue?["enum"]?.arrayValue?.compactMap(\.stringValue),
+                       BlockShape.allCases.map(\.rawValue))
+        XCTAssertEqual(sectionProps["tint"]?.objectValue?["enum"]?.arrayValue?.compactMap(\.stringValue),
+                       BlockTint.allCases.map(\.rawValue))
+        XCTAssertEqual(sectionProps["role"]?.objectValue?["enum"]?.arrayValue?.compactMap(\.stringValue),
+                       DraftRole.allCases.map(\.rawValue))
+
+        let relations = try XCTUnwrap(properties["relations"]?.objectValue)
+        let relationItem = try XCTUnwrap(relations["items"]?.objectValue)
+        let relationProps = try XCTUnwrap(relationItem["properties"]?.objectValue)
+        XCTAssertEqual(relationProps["from"]?.objectValue?["type"]?.stringValue, "integer")
+        XCTAssertEqual(relationProps["to"]?.objectValue?["type"]?.stringValue, "integer")
+        XCTAssertEqual(relationProps["label"]?.objectValue?["enum"]?.arrayValue?.compactMap(\.stringValue),
+                       RelationLabel.allCases.map(\.rawValue))
+    }
+
+    func testCanvasSchemaCoversEveryOpAndExplicitNullSource() throws {
+        let schema = try XCTUnwrap(AgentToolSchemas.all.first { $0.name == "canvas" })
+        let properties = try XCTUnwrap(schema.parameters["properties"]?.objectValue)
+        let types = try XCTUnwrap(properties["type"]?.objectValue?["enum"]?.arrayValue?.compactMap(\.stringValue))
+        XCTAssertEqual(types, ["get", "update_text", "rename_block", "set_style", "add_block",
+                               "delete_block", "add_relation", "remove_relation", "done"])
+        XCTAssertNotNil(properties["summary"], "done 的 summary 字段要进 schema")
+        XCTAssertNotNil(properties["font_scale"])
+        XCTAssertNotNil(properties["align"])
+        let source = try XCTUnwrap(properties["source"]?.objectValue)
+        XCTAssertEqual(source["type"]?.arrayValue?.compactMap(\.stringValue), ["object", "null"])
+        XCTAssertEqual(Set((source["properties"]?.objectValue ?? [:]).keys), ["url", "path"])
+        XCTAssertEqual(source["additionalProperties"]?.boolValue, false)
     }
 }

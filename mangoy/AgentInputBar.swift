@@ -15,23 +15,6 @@ struct AgentInputBar: View {
     @State private var showFilePicker = false
     @FocusState private var focused: Bool
 
-    private var parsedInput: ParsedInput {
-        let hasBlocks = !model.blocks.isEmpty
-        return InputParser.parse(text, context: ParseContext(
-            canvas: hasBlocks ? model.selectedCanvas?.raw : nil,
-            selectedBlock: hasBlocks && model.selection.count == 1 ? model.selection.first?.raw : nil))
-    }
-
-    /// 识别结果（P2a §2 标签三段式）：新建走四分支，编辑走「改这张 / 改选中的块」+ 来源
-    private var classifiedLabel: String {
-        let parsed = parsedInput
-        if case .new = parsed.scope { return InputClassifier.classify(text).label }
-        let sources = parsed.sources.map(\.label).joined(separator: "+")
-        let base: String
-        if case .block = parsed.scope { base = "改选中的块" } else { base = "改这张" }
-        return sources.isEmpty ? base : "\(base) · \(sources)"
-    }
-
     private var editingCanvas: Bool { !model.blocks.isEmpty }
 
     private var placeholder: String {
@@ -97,16 +80,6 @@ struct AgentInputBar: View {
                 .disabled(!session.hasKey)
                 .onSubmit(send)
 
-            if !text.isEmpty {
-                // 识别结果常显：判错了用户要能立刻看懂"它把什么当成什么"
-                Text(classifiedLabel)
-                    .font(MangoType.micro)
-                    .foregroundStyle(MangoTheme.accentAction)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(MangoTheme.accentSoft))
-            }
-
             modelChip
             thinkingChip
 
@@ -155,8 +128,7 @@ struct AgentInputBar: View {
     private var runningBar: some View {
         HStack(spacing: 10) {
             ProgressView().controlSize(.small)
-            Text((session.isEditing ? "改画布中" : "生成中")
-                 + (session.inputLabel.isEmpty ? "" : " · \(session.inputLabel)"))
+            Text(session.isEditing ? "改画布中" : "生成中")
                 .font(MangoType.body)
                 .foregroundStyle(MangoTheme.textPrimary)
             Text(currentStepText)
@@ -207,7 +179,7 @@ struct AgentInputBar: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("模型：Flash 便宜快，Pro 贵 4.4 倍（影响规划与成稿两次调用）")
+        .help("模型：Flash 便宜快，Pro 贵 4.4 倍（影响每一步的模型调用）")
     }
 
     private var thinkingChip: some View {

@@ -137,7 +137,6 @@ public enum CanvasOpValidator {
 
     public static let maxTitleChars = 60
     public static let maxSummaryChars = 80
-    public static let maxDeletePerTurn = 2
 
     /// 只接受可写 layout 的 kind；`group` 不给模型建（它会建出套娃分组）。
     private static let addableKinds: [BlockKind] = [.text, .webSummary, .docSummary]
@@ -158,7 +157,6 @@ public enum CanvasOpValidator {
     public static func validate(_ call: ToolCall,
                                 snapshot: CanvasSnapshot,
                                 aliases: CanvasAliasTable,
-                                deletedSoFar: Int = 0,
                                 sourceGate: PathGate? = nil) throws -> CanvasOp {
         if call.tool == .done {
             let summary = try string(call["summary"], key: "summary", required: true) ?? ""
@@ -201,7 +199,6 @@ public enum CanvasOpValidator {
         case "update_text":
             let id = try block(fields["block"], key: "block", aliases: aliases)
             let text = try string(fields["text"], key: "text", required: true) ?? ""
-            try checkTextBudget(text, replacing: snapshot.item(id)?.text.count ?? 0, in: snapshot)
             return .updateText(block: id, text: text)
 
         case "rename_block":
@@ -243,7 +240,6 @@ public enum CanvasOpValidator {
                 throw ToolFailure(code: .textTooLong, message: "title \(title.count) 字，上限 \(maxTitleChars)", hint: nil)
             }
             let text = try string(fields["text"], key: "text", required: true) ?? ""
-            try checkTextBudget(text, replacing: 0, in: snapshot)
             guard let sourceValue = fields["source"] else {
                 throw ToolFailure(code: .missingField, message: "缺 `source`",
                                   hint: "写 {\"url\":\"…\"} 或 {\"path\":\"…\"}，没有来源就显式写 null")
@@ -253,10 +249,6 @@ public enum CanvasOpValidator {
 
         case "delete_block":
             let id = try block(fields["block"], key: "block", aliases: aliases)
-            guard deletedSoFar < maxDeletePerTurn else {
-                throw ToolFailure(code: .budgetExceeded, message: "一轮最多删 \(maxDeletePerTurn) 块",
-                                  hint: "删块不可逆感强，分两轮说")
-            }
             return .deleteBlock(block: id)
 
         case "add_relation":
@@ -346,20 +338,6 @@ public enum CanvasOpValidator {
                               hint: "只能是 \(allowed.joined(separator: " / "))")
         }
         return parsed
-    }
-
-    private static func checkTextBudget(_ text: String, replacing oldChars: Int, in snapshot: CanvasSnapshot) throws {
-        guard text.count <= CanvasDraft.maxSectionChars else {
-            throw ToolFailure(code: .textTooLong,
-                              message: "正文 \(text.count) 字，超过 \(CanvasDraft.maxSectionChars) 字",
-                              hint: "删到 \(CanvasDraft.maxSectionChars) 字以内（一块 = 一个论断）；要说的多就 add_block 再起一块")
-        }
-        let total = snapshot.totalChars - oldChars + text.count
-        guard total <= CanvasDraft.maxBodyChars else {
-            throw ToolFailure(code: .bodyTooLong,
-                              message: "改完全张 \(total) 字，超过总预算 \(CanvasDraft.maxBodyChars) 字",
-                              hint: "先删或缩短别的块，再写这一块")
-        }
     }
 
     /// `source`：`{"url": "…"}` / `{"path": "…"}` / `null`；多键或缺键都拒。

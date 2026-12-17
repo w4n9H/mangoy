@@ -71,8 +71,10 @@ public enum DraftComposer {
                             canvasSize: Size = Size(CanvasDefaults.size),
                             sources: [DraftSource] = [],
                             measuredHeights: [CGFloat]? = nil) -> Plan {
+        // 内容多到装不下就把画布撑大（不缩字号、不压重叠、不砍块）
+        let size = CanvasLayoutPacker.fittedCanvas(sections: draft.sections, desired: canvasSize)
         let layout = CanvasLayoutPacker.pack(sections: draft.sections,
-                                             canvas: canvasSize,
+                                             canvas: size,
                                              measuredHeights: measuredHeights)
         var blocks: [PlannedBlock] = []
         for (index, section) in draft.sections.enumerated() {
@@ -88,7 +90,7 @@ public enum DraftComposer {
         }
         return Plan(title: draft.title,
                     tags: draft.tags,
-                    size: canvasSize,
+                    size: size,
                     sections: draft.sections,
                     blocks: blocks,
                     relations: draft.relations.map { PlannedRelation(from: $0.from, to: $0.to, label: $0.label) },

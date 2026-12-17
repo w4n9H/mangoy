@@ -51,6 +51,7 @@ struct RootView: View {
             }
         }
         .frame(minWidth: 1100, minHeight: 720)
+        .background(FieldFocusResetter().allowsHitTesting(false))
         .environmentObject(session)
         // P4 §3：一级切换（画布 / 图谱 / 搜索）放窗口工具栏正中：
         // 不占画布高度，也不浮在内容上压搜索框（悬浮胶囊试过，会压住搜索框/长标题）
@@ -389,4 +390,47 @@ struct RootView: View {
     }
     #endif
 
+}
+
+/// 主窗点在非文本控件上时收回字段编辑器。`routeEdit` 按"第一响应者是不是 NSTextView"分流，
+/// 不收回的话点过搜索框/输入条再点画布块，第一响应者还停在旧字段上，⌘C 被它吃掉（画布拷贝丢失）；
+/// 而回到"有选中文本才让路"又会让输入条/搜索框在未选中时 ⌘C/⌘V/⌘A 全失效。
+private struct FieldFocusResetter: NSViewRepresentable {
+    func makeNSView(context: Context) -> FocusResetterView { FocusResetterView() }
+    func updateNSView(_ nsView: FocusResetterView, context: Context) {}
+}
+
+private final class FocusResetterView: NSView {
+    private var monitor: Any?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        guard window != nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+            guard let window = self?.window, event.window === window else { return event }
+            if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+               !Self.hitsTextInput(event, in: window) {
+                window.makeFirstResponder(nil)
+            }
+            return event
+        }
+    }
+
+    deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+    }
+
+    /// 字段编辑器本身是 NSTextView；未聚焦的字段命中 NSTextField（或 SwiftUI 的文本宿主视图）。
+    private static func hitsTextInput(_ event: NSEvent, in window: NSWindow) -> Bool {
+        guard let content = window.contentView else { return false }
+        var view = (content.superview ?? content).hitTest(event.locationInWindow)
+        while let current = view {
+            if current is NSTextView || current is NSTextField { return true }
+            view = current.superview
+        }
+        return false
+    }
 }

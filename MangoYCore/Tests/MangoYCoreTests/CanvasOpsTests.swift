@@ -34,14 +34,23 @@ final class CanvasOpsTests: XCTestCase {
                        aliases: aliases, ids: ids)
     }
 
+    /// 测试仍写 `{"tool":"…", …}` 的完整调用；这里拆成原生 (name, arguments) 再走解析层。
     private func call(_ json: String) throws -> ToolCall {
-        try ToolCallParser.parse(json)
+        guard let data = json.data(using: .utf8),
+              let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let name = object["tool"] as? String else {
+            throw ToolFailure(code: .notJSON, message: "测试用例缺 tool 字段")
+        }
+        var arguments = object
+        arguments.removeValue(forKey: "tool")
+        let encoded = try JSONSerialization.data(withJSONObject: arguments, options: [.sortedKeys])
+        return try ToolCallParser.parse(name: name, arguments: String(decoding: encoded, as: UTF8.self))
     }
 
-    private func failure(_ json: String, fixture: Fixture, deletedSoFar: Int = 0) -> ToolFailure? {
+    private func failure(_ json: String, fixture: Fixture) -> ToolFailure? {
         do {
             _ = try CanvasOpValidator.validate(try call(json), snapshot: fixture.snapshot,
-                                               aliases: fixture.aliases, deletedSoFar: deletedSoFar)
+                                               aliases: fixture.aliases)
             return nil
         } catch let error as ToolFailure {
             return error
@@ -66,21 +75,20 @@ final class CanvasOpsTests: XCTestCase {
         XCTAssertTrue(out?.hint?.contains("plain") ?? false, "要告诉模型合法值：\(out?.hint ?? "nil")")
     }
 
-    func testTextTooLong() {
+    /// 长短不设硬限：300 字的 update_text 照样通过（结构由内容决定，提示词教判据）。
+    func testLongTextIsAccepted() {
         let f = fixture()
         let text = String(repeating: "字", count: 300)
         let out = failure(#"{"tool":"canvas","type":"update_text","block":"b1","text":"\#(text)"}"#, fixture: f)
-        XCTAssertEqual(out?.code, .textTooLong)
-        XCTAssertTrue(out?.message.contains("200") ?? false)
+        XCTAssertNil(out, "\(out?.message ?? "")")
     }
 
-    func testBodyTooLong() {
-        // 10 块 × 200 字 = 2000，已经顶满预算；再 add_block 就超
+    /// 超过旧的 2000 字总预算也照样通过：本地不再拿配额拒写。
+    func testAddingBeyondOldBodyBudgetIsAccepted() {
         let f = fixture(blockCount: 10, chars: 200, relations: 3)
         let text = String(repeating: "字", count: 200)
         let out = failure(#"{"tool":"canvas","type":"add_block","text":"\#(text)","source":null}"#, fixture: f)
-        XCTAssertEqual(out?.code, .bodyTooLong)
-        XCTAssertTrue(out?.message.contains("2200") ?? false, "\(out?.message ?? "nil")")
+        XCTAssertNil(out, "\(out?.message ?? "")")
     }
 
     func testRelationDuplicate() {
@@ -96,12 +104,12 @@ final class CanvasOpsTests: XCTestCase {
         XCTAssertEqual(out?.code, .relationSelf)
     }
 
-    func testBudgetExceededOnThirdDelete() {
+    /// 删块不再有"一轮最多 2 块"的配额：校验只认 bN 是否存在。
+    func testDeleteBlockIsValidatedByAlias() throws {
         let f = fixture()
-        let out = failure(#"{"tool":"canvas","type":"delete_block","block":"b1"}"#, fixture: f, deletedSoFar: 2)
-        XCTAssertEqual(out?.code, .budgetExceeded)
-        XCTAssertNil(failure(#"{"tool":"canvas","type":"delete_block","block":"b1"}"#, fixture: f, deletedSoFar: 1),
-                     "第 2 块还允许删")
+        XCTAssertNil(failure(#"{"tool":"canvas","type":"delete_block","block":"b1"}"#, fixture: f))
+        let out = failure(#"{"tool":"canvas","type":"delete_block","block":"b99"}"#, fixture: f)
+        XCTAssertEqual(out?.code, .unknownBlock)
     }
 
     func testRemoveMissingRelation() {
@@ -238,23 +246,33 @@ final class CanvasOpsTests: XCTestCase {
 
     // MARK: - 解析层
 
-    func testParserStripsFencesAndTrailingProse() throws {
-        let raw = "```json\n{\"tool\":\"canvas\",\"type\":\"get\",\"block\":\"b1\"}\n```"
-        XCTAssertEqual(try ToolCallParser.parse(raw).tool, .canvas)
-        let chatty = "好，先看第一块：{\"tool\":\"done\",\"summary\":\"完毕\"} 就这样。"
-        XCTAssertEqual(try ToolCallParser.parse(chatty)["summary"]?.stringValue, "完毕")
+    func testParserAcceptsEmptyArgumentsForNoArgTools() throws {
+        let call = try ToolCallParser.parse(name: "done", arguments: "")
+        XCTAssertEqual(call.tool, .done)
+        XCTAssertTrue(call.fields.isEmpty)
     }
 
     func testParserRejectsNonJSONWithNotJSON() {
-        XCTAssertThrowsError(try ToolCallParser.parse("我先把 b3 改短")) { error in
+        XCTAssertThrowsError(try ToolCallParser.parse(name: "canvas", arguments: "我先把 b3 改短")) { error in
+            XCTAssertEqual((error as? ToolFailure)?.code, .notJSON)
+        }
+        XCTAssertThrowsError(try ToolCallParser.parse(name: "canvas", arguments: "[1,2]")) { error in
             XCTAssertEqual((error as? ToolFailure)?.code, .notJSON)
         }
     }
 
     func testParserRejectsUnknownTool() {
-        XCTAssertThrowsError(try ToolCallParser.parse(#"{"tool":"bash","command":"ls"}"#)) { error in
+        XCTAssertThrowsError(try ToolCallParser.parse(name: "bash", arguments: #"{"command":"ls"}"#)) { error in
             XCTAssertEqual((error as? ToolFailure)?.code, .unknownTool)
         }
+    }
+
+    func testParserDecodesNativeArguments() throws {
+        let call = try ToolCallParser.parse(
+            name: "create_canvas",
+            arguments: #"{"title":"x","tags":["a"],"sections":[],"relations":[]}"#)
+        XCTAssertEqual(call.tool, .createCanvas)
+        XCTAssertEqual(call["title"]?.stringValue, "x")
     }
 
     // MARK: - §9 第 5 条：摘要
