@@ -34,6 +34,7 @@ enum ShortcutID: String, CaseIterable {
     case searchMove
     case searchBack
     case spacePan
+    case marqueeSelect
     case wheelZoom
     case doubleClickBlank
 }
@@ -89,7 +90,8 @@ enum ShortcutCatalog {
         ShortcutItem(.group, group: .canvas, title: "编组", display: "⌘G", key: "g", modifiers: .command),
         ShortcutItem(.ungroup, group: .canvas, title: "解组", display: "⇧⌘G", key: "g", modifiers: [.command, .shift]),
         ShortcutItem(.deleteSelection, group: .canvas, title: "删除选中块", display: "⌫", key: .delete, modifiers: []),
-        ShortcutItem(.spacePan, group: .canvas, title: "按住空格拖动平移", display: "空格 + 拖动"),
+        ShortcutItem(.spacePan, group: .canvas, title: "拖动画布空白平移", display: "拖动空白"),
+        ShortcutItem(.marqueeSelect, group: .canvas, title: "框选块（⇧ 追加）", display: "⌥ + 拖动"),
         ShortcutItem(.wheelZoom, group: .canvas, title: "滚轮平移 / ⌘ 滚轮缩放", display: "滚轮 / ⌘ + 滚轮"),
         ShortcutItem(.doubleClickBlank, group: .canvas, title: "在空白处新建块", display: "双击空白"),
 
@@ -105,7 +107,7 @@ enum ShortcutCatalog {
         ShortcutItem(.inputCancel, group: .input, title: "取消 / 清空输入", display: "Esc"),
 
         // 搜索与提问
-        ShortcutItem(.askSubmit, group: .search, title: "提交提问", display: "⌘↩"),
+        ShortcutItem(.askSubmit, group: .search, title: "提交提问", display: "↩（⇧↩ 换行）"),
         ShortcutItem(.searchOpen, group: .search, title: "打开当前结果", display: "↩"),
         ShortcutItem(.searchMove, group: .search, title: "上下移动结果光标", display: "↑ / ↓"),
         ShortcutItem(.searchBack, group: .search, title: "清空 / 返回画布", display: "Esc"),

@@ -13,9 +13,8 @@ struct CanvasPane: View {
     @State private var linkIsBidirectional = false
     /// 框选矩形（board 坐标，即已乘过 zoom）
     @State private var marquee: CGRect?
-    /// 空格按住 = 平移模式（P1 §7.2：空白拖是框选，空格+拖才是平移）
-    @State private var spaceHeld = false
-    @State private var keyMonitor: Any?
+    /// 当前这次空白拖动是框选（按下时按住 ⌥）还是平移画布
+    @State private var backgroundMarquee = false
     @State private var scrollMonitor: Any?
     /// 画布视口在窗口坐标系里的位置（SwiftUI .global，原点左上）——滚轮只在画布里生效
     @State private var paneFrame: CGRect = .zero
@@ -117,9 +116,7 @@ struct CanvasPane: View {
                 installInputMonitors()
             }
             .onDisappear {
-                if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
                 if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
-                keyMonitor = nil
                 scrollMonitor = nil
                 model.commitZoomPreview()
             }
@@ -206,11 +203,22 @@ struct CanvasPane: View {
         return CanvasViewportTransform(state: model.viewportState, content: content)
     }
 
-    /// 空白处拖 = 框选；按住空格拖 = 平移（P1 §7.2）。
+    /// 空白处拖 = 平移画布；按住 ⌥ 拖 = 框选（⌥⇧ 拖 = 追加框选）。
     private var backgroundGesture: some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .named("board"))
             .onChanged { value in
-                if spaceHeld {
+                // 手势第一帧锁定模式：按住 ⌥ 起手才框选，否则拖空白就是平移（跟图谱面一致）
+                if panBase == nil && marquee == nil {
+                    backgroundMarquee = NSEvent.modifierFlags.contains(.option)
+                }
+                if backgroundMarquee {
+                    marquee = CGRect(
+                        x: min(value.startLocation.x, value.location.x),
+                        y: min(value.startLocation.y, value.location.y),
+                        width: abs(value.location.x - value.startLocation.x),
+                        height: abs(value.location.y - value.startLocation.y)
+                    )
+                } else {
                     if panBase == nil {
                         if model.isZoomPreviewing { model.commitZoomPreview() }
                         panBase = model.pan
@@ -220,19 +228,13 @@ struct CanvasPane: View {
                         width: base.width + value.translation.width,
                         height: base.height + value.translation.height
                     )
-                } else {
-                    let rect = CGRect(
-                        x: min(value.startLocation.x, value.location.x),
-                        y: min(value.startLocation.y, value.location.y),
-                        width: abs(value.location.x - value.startLocation.x),
-                        height: abs(value.location.y - value.startLocation.y)
-                    )
-                    marquee = rect
                 }
             }
             .onEnded { _ in
+                let wasMarquee = backgroundMarquee
+                backgroundMarquee = false
                 panBase = nil
-                guard let rect = marquee, !spaceHeld else {
+                guard wasMarquee, let rect = marquee else {
                     marquee = nil
                     return
                 }
@@ -257,22 +259,10 @@ struct CanvasPane: View {
         model.needsInitialFit = false
     }
 
-    /// 空格（平移模式）与滚轮（平移/缩放）。
+    /// 滚轮（平移 / ⌘ 缩放）。
     /// 滚轮没有 SwiftUI 手势，而挂 NSView 截 scrollWheel 会把 mouseDown 一起吃掉（试过，框选直接废掉），
     /// 所以改成窗口级监听 + "鼠标是否在画布视口内"判断，别的一律放行。
     private func installInputMonitors() {
-        if keyMonitor == nil {
-            // **不吞事件**（return event）：块内编辑时空格还是要能打出来
-            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
-                guard event.keyCode == 49, model.editingBlock == nil else { return event }
-                if event.type == .keyDown {
-                    if !event.isARepeat { spaceHeld = true }
-                } else {
-                    spaceHeld = false
-                }
-                return event
-            }
-        }
         if scrollMonitor == nil {
             scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { event in
                 guard let window = event.window, window == NSApp.keyWindow,
