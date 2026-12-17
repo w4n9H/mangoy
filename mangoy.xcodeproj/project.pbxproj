@@ -38,6 +38,7 @@
 		A10000000000000000000022 /* MangoYCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000021 /* MangoYCore */; };
 		A1000000000000000000007B /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007C /* AppIcon.icns */; };
 		A1000000000000000000007F /* ModelPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000007E /* ModelPicker.swift */; };
+		A10000000000000000000081 /* CanvasShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000080 /* CanvasShare.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -72,6 +73,7 @@
 		A10000000000000000000008 /* mangoy.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = mangoy.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1000000000000000000007C /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		A1000000000000000000007E /* ModelPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelPicker.swift; sourceTree = "<group>"; };
+		A10000000000000000000080 /* CanvasShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasShare.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -121,6 +123,7 @@
 				A10000000000000000000056 /* AgentSession.swift */,
 				A10000000000000000000058 /* AgentInputBar.swift */,
 				A1000000000000000000007E /* ModelPicker.swift */,
+				A10000000000000000000080 /* CanvasShare.swift */,
 				A1000000000000000000005A /* BlockAppearancePopover.swift */,
 				A1000000000000000000005C /* SearchPane.swift */,
 				A1000000000000000000005E /* GraphPane.swift */,
@@ -248,6 +251,7 @@
 				A10000000000000000000057 /* AgentSession.swift in Sources */,
 				A10000000000000000000059 /* AgentInputBar.swift in Sources */,
 				A1000000000000000000007F /* ModelPicker.swift in Sources */,
+				A10000000000000000000081 /* CanvasShare.swift in Sources */,
 				A1000000000000000000005B /* BlockAppearancePopover.swift in Sources */,
 				A1000000000000000000005D /* SearchPane.swift in Sources */,
 				A1000000000000000000005F /* GraphPane.swift in Sources */,

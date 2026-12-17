@@ -112,6 +112,13 @@ struct MangoYApp: App {
                 Button("回到 100%") { model.zoomReset() }
                     .catalogShortcut(.zoom100)
                 Divider()
+                Button("分享画布图片") { model.shareCanvasImage() }
+                    .catalogShortcut(.shareCanvas)
+                    .disabled(model.canvas == nil)
+                Button("导出画布图片…") { model.exportCanvasImage() }
+                    .catalogShortcut(.exportCanvas)
+                    .disabled(model.canvas == nil)
+                Divider()
                 Button(model.inspectorVisible ? "收起右栏" : "展开右栏") {
                     MangoTheme.Motion.run(.easeInOut(duration: 0.18)) { model.inspectorVisible.toggle() }
                 }

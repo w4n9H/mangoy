@@ -143,6 +143,24 @@ struct RootView: View {
                 if ProcessInfo.processInfo.environment["MANGOY_AGENT_INPUT"]?.isEmpty != false { return }
                 try? await Task.sleep(for: .milliseconds(1800))   // 等两趟量高收尾
             }
+            #if DEBUG
+            // 走查口子：`MANGOY_SHARE_SNAPSHOT=<dir>` 把当前画布出两张 PNG（干净 / 带底部署名），
+            // 并走一次分享剪贴板 —— 验出图通道（2x / 暗色 / footer）不必手点 NSSavePanel。
+            if let dir = ProcessInfo.processInfo.environment["MANGOY_SHARE_SNAPSHOT"], !dir.isEmpty {
+                let seen = Walkthrough.claim("share:" + dir)
+                if !seen {
+                    try? await Task.sleep(for: .milliseconds(700))
+                    let base = URL(fileURLWithPath: dir, isDirectory: true)
+                    try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+                    let plain = CanvasShare.writePNG(
+                        model, to: base.appendingPathComponent("plain.png"), includeFooter: false)
+                    let foot = CanvasShare.writePNG(
+                        model, to: base.appendingPathComponent("footer.png"), includeFooter: true)
+                    let shared = model.shareCanvasImage()
+                    AgentSession.debugLog("share snapshot plain=\(plain) footer=\(foot) shared=\(shared)")
+                }
+            }
+            #endif
             // P2.5 走查口子：`MANGOY_AGENT_INPUT="…"` 时等同于把它粘进输入条并回车。
             // 本机合成长按键盘事件进不了字段（P2.1 实测），手工验收只能走这条。
             if let raw = ProcessInfo.processInfo.environment["MANGOY_AGENT_INPUT"], !raw.isEmpty {

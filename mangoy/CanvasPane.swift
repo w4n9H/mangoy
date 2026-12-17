@@ -20,6 +20,8 @@ struct CanvasPane: View {
     /// 画布视口在窗口坐标系里的位置（SwiftUI .global，原点左上）——滚轮只在画布里生效
     @State private var paneFrame: CGRect = .zero
     @FocusState private var findFocused: Bool
+    /// 画布分享按钮状态（出图中 → 已复制 / 失败 → 1.8s 回落）
+    @State private var shareState: CanvasShareState = .idle
 
     var body: some View {
         GeometryReader { proxy in
@@ -65,13 +67,14 @@ struct CanvasPane: View {
                     linkPicker(pending)
                 }
 
-                // 缩放/适应胶囊固定右上角：底部居中的输入条（宽屏最宽 720pt）会压住右下角
+                // 缩放/分享/适应胶囊固定右上角：底部居中的输入条（宽屏最宽 720pt）会压住右下角
                 VStack {
                     HStack(alignment: .center, spacing: 8) {
                         Spacer()
                         if model.findActive {
                             findBar
                         }
+                        shareBar
                         zoomBar
                     }
                     Spacer()
@@ -517,6 +520,90 @@ struct CanvasPane: View {
             .filter { !$0.isEmpty }
         model.setTags(names)
         tagEditorOpen = false
+    }
+
+    // MARK: - 分享 / 导出图片（对齐 MangoX：点「分享」直接出图进剪贴板）
+
+    private var shareBar: some View {
+        HStack(spacing: 0) {
+            Button {
+                shareCanvasImage()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: shareIcon)
+                        .font(MangoType.meta)
+                        .frame(width: 12)
+                    Text(shareLabel)
+                        .font(MangoType.ui)
+                        .fontWeight(.medium)
+                }
+                .foregroundStyle(shareState == .failed
+                                 ? MangoTheme.danger : MangoTheme.accentAction)
+                .padding(.horizontal, 8)
+                .frame(height: 32)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("把整张画布存成图片放进剪贴板（⇧⌘E）")
+            Rectangle()
+                .fill(MangoTheme.divider)
+                .frame(width: MangoTheme.Metric.hairline, height: 14)
+            Button {
+                model.exportCanvasImage()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "square.and.arrow.down")
+                        .font(MangoType.meta)
+                        .frame(width: 12)
+                    Text("导出 PNG")
+                        .font(MangoType.ui)
+                }
+                .foregroundStyle(MangoTheme.textSecondary)
+                .padding(.horizontal, 8)
+                .frame(height: 32)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("导出画布图片为 PNG 文件（⌥⌘E）")
+        }
+        .lineLimit(1)
+        .frame(height: 32)
+        .background(Capsule().fill(MangoTheme.surface))
+        .overlay(Capsule().strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
+        .shadow(color: MangoTheme.shadowFloat,
+                radius: MangoTheme.shadowFloatRadius,
+                y: MangoTheme.shadowFloatY)
+    }
+
+    private var shareIcon: String {
+        switch shareState {
+        case .idle: return "photo.on.rectangle"
+        case .rendering: return "hourglass"
+        case .copied: return "checkmark"
+        case .failed: return "exclamationmark.triangle"
+        }
+    }
+
+    private var shareLabel: String {
+        switch shareState {
+        case .idle: return "分享"
+        case .rendering: return "出图中…"
+        case .copied: return "已复制图片"
+        case .failed: return "出图失败"
+        }
+    }
+
+    /// 出图是同步离屏排版（2400×1600 @2x 会占主线程几百毫秒）：先让「出图中…」上屏再算。
+    private func shareCanvasImage() {
+        guard model.canvas != nil, shareState != .rendering else { return }
+        shareState = .rendering
+        Task { @MainActor in
+            await Task.yield()
+            shareState = model.shareCanvasImage() ? .copied : .failed
+            // 1.8 秒回常态（同 MangoX）：不回落的话按钮一直挂着上一句结果
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            shareState = .idle
+        }
     }
 
     private var zoomBar: some View {

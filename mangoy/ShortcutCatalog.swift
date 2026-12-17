@@ -15,6 +15,8 @@ enum ShortcutID: String, CaseIterable {
     case globalSearch
     case fit
     case zoom100
+    case shareCanvas
+    case exportCanvas
     case findInCanvas
     case toggleInspector
     case group
@@ -80,6 +82,8 @@ enum ShortcutCatalog {
         ShortcutItem(.globalSearch, group: .canvas, title: "搜索所有画布", display: "⇧⌘F", key: "f", modifiers: [.command, .shift]),
         ShortcutItem(.fit, group: .canvas, title: "适应内容", display: "⌘0", key: "0", modifiers: .command),
         ShortcutItem(.zoom100, group: .canvas, title: "回到 100%", display: "⌘1", key: "1", modifiers: .command),
+        ShortcutItem(.shareCanvas, group: .canvas, title: "分享画布图片", display: "⇧⌘E", key: "e", modifiers: [.command, .shift]),
+        ShortcutItem(.exportCanvas, group: .canvas, title: "导出画布图片…", display: "⌥⌘E", key: "e", modifiers: [.command, .option]),
         ShortcutItem(.findInCanvas, group: .canvas, title: "在画布内查找", display: "⌘F", key: "f", modifiers: .command),
         ShortcutItem(.toggleInspector, group: .canvas, title: "展开 / 收起右栏", display: "⌥⌘I", key: "i", modifiers: [.command, .option]),
         ShortcutItem(.group, group: .canvas, title: "编组", display: "⌘G", key: "g", modifiers: .command),
