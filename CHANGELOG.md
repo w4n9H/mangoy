@@ -2,6 +2,36 @@
 
 本文件按版本记录 MangoY 的变更。格式参考 Keep a Changelog，版本号以 `mangoy.xcodeproj` 的 `MARKETING_VERSION` 与 git tag 为准。
 
+## [0.1.2] - 2026-12-17 — 原生工具调用与卡片式输入条
+
+### Added
+
+- **原生 function calling**：工具定义（`AgentToolSchemas`，9 个工具的 JSON Schema）随请求 `tools` 字段下发，不再在 system prompt 手写清单；支持模型返回 `tool_calls`（含同轮并行多调用）、逐条以 `role:"tool"` + `tool_call_id` 回喂、assistant 消息回传 `tool_calls` 与 `reasoning_content`。
+- **`create_canvas` 工具**：当前无画布时一次写整张；新增错误码 `canvas_invalid` / `canvas_exists` / `no_canvas`。
+- **模型与思考强度选择器**：输入卡底栏药丸 → popover：上半模型列表（`DeepSeek V4.1 Flash` / `DeepSeek V4 Pro`，选中项带勾选与底色），下半思考强度滑轨（关 / 低 / 高 / 最高，蓝→紫→粉渐变粗胶囊轨、刻度竖线、颗粒动效与圆形把手，可点击或拖拽吸附）。
+- **卡片式输入区**（对齐 MangoX `ChatComposer`）：空白区域三行高（可随输入增长）、底栏 `paperclip` 附件 + 模型/思考胶囊 + 圆形发送按钮（无 Key 时改为钥匙按钮直达设置）。
+
+### Changed
+
+- **Agent 改为单一模型自主 loop**：删除输入分类（`InputClassifier`）与固定流水线（意图分支 / 计划查询 / 页面挑选 / 草稿拼装），由模型在 `fetch/search/read/ls/grep/ask/canvas/create_canvas/done` 中自行决策。
+- **画布内容配额放开**：草稿校验只校格式与下标，不设字数 / 总数 / 删块上限；布局装不下时自动扩充画布至 `CanvasDefaults.maxSize`。
+- **工具调用不设本地运行时上限**：移除 search/fetch/chat/writes/read 次数与总时长预算；仅在 system prompt 软指导 `search` / `fetch` 各 10 次以内、够用就停，运行中可随时停止。
+- **缩放 / 适应胶囊移至画布右上角**（查找条打开时在其左侧），不再被底部输入条遮挡。
+- **输入框快捷键修复**：`WorkspaceModel.routeEdit` 统一转发给当前 field editor（⌘C/⌘V/⌘A/⌘X）；新增 `FieldFocusResetter`，点击非文本区域时自动退出输入焦点。
+- 主题 token 新增滑轨渐变（`railStart/railMid/railEnd`）与 `Radius.composer`。
+
+### Fixed
+
+- 修复投影 / 画布状态与撤销重做的 P0/P1 一致性问题（`Projection`、`CanvasStore`、`CanvasOps`）。
+- 本地只读服务 `LoopbackServer` 加固：请求体上限、超时、并发与错误响应处理。
+- `RAGAnswerEngine` 拒答 / 引用 / 证据预算修复。
+
+### Verification
+
+- 门禁：`./scripts/gate.sh` → Core 单测 350 cases 绿、App 构建 warnings=0。
+- `python3 scripts/theme_guard.py` → PASS（43 个 token 对比度、字号白名单、零硬编码颜色）。
+- 真机验证：原生 function calling 用官方 API 实测多轮 loop、并行 `tool_calls`、`create_canvas` 与画布编辑；输入条与滑轨 popover 真机截图核对。
+
 ## [0.1.1] - 2026-12-15 — 首个可食用版本
 
 MangoY 的首个可食用版本：本地画布 + Agent 编辑 + 搜索/图谱 + 库内问答 + 本机只读服务 + 鲸蓝主题与打磨，合并了 P1–P6 全部内容。0.0.x 为内部阶段性 tag，其内容已全部并入本版本。
