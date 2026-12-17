@@ -197,7 +197,9 @@ public enum CanvasGraph {
 
         var temperature = radius * 0.5
         let cooling: CGFloat = 0.95
-        let gravity: CGFloat = 0.02
+        // 向心弱力：太弱时没有边的少节点会被斥力推到两三千远，适应内容后整体缩成小点；
+        // 1.0 让无边的 4 个节点停在半径约 170（相邻 ≈ 240），密集带边图仍由引力主导。
+        let gravity: CGFloat = 1.0
         let limit = layoutLimit
 
         let iterations = 200

@@ -123,4 +123,28 @@ final class GraphTests: XCTestCase {
         let d = sqrt(pow(other.x - 250, 2) + pow(other.y + 40, 2))
         XCTAssertGreaterThanOrEqual(d, CanvasGraph.minNodeDistance - 0.5)
     }
+
+    /// 少而互不相连的画布不能摊成一张大网：适应内容后节点要还看得清。
+    @MainActor
+    func testSparseGraphStaysCompact() throws {
+        let store = TestRig.store()
+        for index in 0..<4 {
+            _ = try TestRig.canvas(store, title: "画布 \(index)")
+        }
+        let snapshot = CanvasGraph.snapshot(store: store)
+        XCTAssertTrue(snapshot.edges.isEmpty)
+        let positions = Array(CanvasGraph.layout(snapshot).values)
+        var maxDistance: CGFloat = 0
+        for i in positions.indices {
+            for j in (i + 1)..<positions.count {
+                let dx = positions[i].x - positions[j].x
+                let dy = positions[i].y - positions[j].y
+                maxDistance = max(maxDistance, sqrt(dx * dx + dy * dy))
+            }
+        }
+        XCTAssertLessThanOrEqual(
+            maxDistance, CanvasGraph.minNodeDistance * 4,
+            "4 个无边节点最远 \(maxDistance)，应 ≤ \(CanvasGraph.minNodeDistance * 4)"
+        )
+    }
 }
