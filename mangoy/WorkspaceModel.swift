@@ -133,8 +133,6 @@ final class WorkspaceModel: ObservableObject {
     @Published var graphPan: CGSize = .zero
     @Published var graphViewport: CGSize = .zero
     @Published var graphNeedsInitialFit = true
-    /// 左栏标签段筛选（纯 UI 态，不写事件）
-    @Published var libraryTag: TagID?
     /// P6.3：快捷键一览浮层
     @Published var showShortcutSheet = false
 
@@ -1278,7 +1276,6 @@ final class WorkspaceModel: ObservableObject {
     /// P4 §7：标签合并（from 合并进 into；当前筛选若指着 from 跟着挪到 into）
     func mergeTag(_ from: TagID, into: TagID) {
         guard apply(.mergeTags(from: from, into: into)) != nil else { return }
-        if libraryTag == from { libraryTag = into }
         if graphTag == from {
             graphTag = into
             if mode == .graph { refreshGraph(resetFit: true) }

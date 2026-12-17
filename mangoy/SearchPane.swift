@@ -125,26 +125,29 @@ struct SearchPane: View {
     private var askBar: some View {
         let canSubmit = !model.askQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !model.isAskInProgress
-        return HStack(alignment: .bottom, spacing: 7) {
+        return HStack(alignment: .center, spacing: 7) {
             Image(systemName: "text.magnifyingglass")
                 .font(MangoType.ui)
                 .foregroundStyle(MangoTheme.textTertiary)
-                .padding(.bottom, 3)
             TextField("问这个库：例如“我写过哪些关于证据回链的原则？”",
                       text: $model.askQuestion, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(MangoType.reading)
                 .foregroundStyle(MangoTheme.textPrimary)
                 .lineLimit(1...4)
+                .fixedSize(horizontal: false, vertical: true)
                 .focused($queryFocused)
                 .disabled(model.isAskInProgress)
                 .onKeyPress { press in
                     guard press.key == .return else { return .ignored }
-                    if press.modifiers.contains(.command) {
-                        model.submitAsk()
-                        return .handled
+                    // ↵ 直接提交；⇧↵ / ⌥↵ 换行
+                    if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
+                        return .ignored
                     }
-                    return .ignored
+                    let trimmed = model.askQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty, !model.isAskInProgress else { return .handled }
+                    model.submitAsk()
+                    return .handled
                 }
             if !model.askQuestion.isEmpty && !model.isAskInProgress {
                 Button {
@@ -156,7 +159,6 @@ struct SearchPane: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(MangoTheme.textMuted)
                 .help("清空提问（Esc）")
-                .padding(.bottom, 2)
             }
             Button {
                 model.submitAsk()
@@ -169,10 +171,10 @@ struct SearchPane: View {
             }
             .buttonStyle(.plain)
             .disabled(!canSubmit)
-            .help("提交提问（⌘↵）")
+            .help("提交提问（↵，⇧↵ 换行）")
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
             .fill(MangoTheme.surface))
         .overlay(RoundedRectangle(cornerRadius: MangoTheme.Radius.lg, style: .continuous)
@@ -183,51 +185,47 @@ struct SearchPane: View {
     }
 
     private var scopeBar: some View {
-        HStack(spacing: 8) {
-            Toggle(isOn: Binding(
-                get: { model.searchIncludeArchived },
-                set: { model.setSearchIncludeArchived($0) }
-            )) {
-                Text("含归档").font(MangoType.meta).foregroundStyle(MangoTheme.textSecondary)
-            }
-            .toggleStyle(.checkbox)
-
-            let options = model.searchTagOptions()
-            if !options.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        ForEach(options, id: \.tag.id) { option in
-                            tagChip(option.tag, count: option.count)
-                        }
+        let archivedCount = model.store.canvases(includingArchived: true).filter(\.archived).count
+        let includeArchived = model.searchIncludeArchived
+        return HStack(spacing: 8) {
+            Button {
+                model.setSearchIncludeArchived(!includeArchived)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: includeArchived ? "archivebox.fill" : "archivebox")
+                        .font(MangoType.micro)
+                    Text("含归档")
+                        .font(MangoType.meta)
+                    if archivedCount > 0 {
+                        Text("\(archivedCount)")
+                            .font(MangoType.micro)
+                            .monospacedDigit()
+                            .opacity(0.75)
                     }
                 }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.bottom, 8)
-    }
-
-    private func tagChip(_ tag: Tag, count: Int) -> some View {
-        let selected = model.searchTag == tag.id
-        return Button {
-            model.toggleSearchTag(tag.id)
-        } label: {
-            Text("\(tag.name) \(count)")
-                .font(MangoType.meta)
-                .monospacedDigit()
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 9)
                 .frame(height: 22)
                 .background(
-                    Capsule().fill(selected ? MangoTheme.accentSoft : MangoTheme.inputWell)
+                    Capsule().fill(includeArchived ? MangoTheme.accentSoft : MangoTheme.inputWell)
                 )
                 .overlay(
-                    Capsule().strokeBorder(selected ? MangoTheme.accent : Color.clear,
+                    Capsule().strokeBorder(includeArchived ? MangoTheme.accent : MangoTheme.border,
                                            lineWidth: MangoTheme.Metric.hairline)
                 )
-                .foregroundStyle(selected ? MangoTheme.accentAction : MangoTheme.textSecondary)
+                .foregroundStyle(includeArchived ? MangoTheme.accentAction : MangoTheme.textSecondary)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(includeArchived ? "当前已包含归档画布，点击只看未归档"
+                                  : (archivedCount > 0 ? "点击把 \(archivedCount) 张归档画布也纳入搜索"
+                                                       : "当前没有归档画布"))
+            Spacer(minLength: 0)
+            Text("已收录 \(model.indexedBlockCount) 个块")
+                .font(MangoType.micro)
+                .foregroundStyle(MangoTheme.textTertiary)
+                .monospacedDigit()
         }
-        .buttonStyle(.plain)
-        .help(selected ? "点击取消标签筛选" : "只看带这个标签的画布")
+        .padding(.bottom, 8)
     }
 
     // MARK: - 状态与结果

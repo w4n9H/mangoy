@@ -9,8 +9,6 @@ struct LibraryPane: View {
     @State private var renaming: CanvasID?
     @State private var renameText = ""
     @State private var pendingDelete: CanvasModel?
-    @State private var renamingTag: Tag?
-    @State private var tagRenameText = ""
     @State private var hoveredCanvas: CanvasID?
 
     var body: some View {
@@ -52,34 +50,6 @@ struct LibraryPane: View {
             .controlSize(.small)
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
-
-            // P4 §7：标签段（纯 UI 筛选，不写事件）
-            let tagOptions = model.tagOptions()
-            if !tagOptions.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text("标签")
-                            .font(MangoType.metaMedium)
-                            .foregroundStyle(MangoTheme.textTertiary)
-                        if model.libraryTag != nil {
-                            Button("全部") { model.libraryTag = nil }
-                                .buttonStyle(.plain)
-                                .font(MangoType.meta)
-                                .foregroundStyle(MangoTheme.accentAction)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
-                            ForEach(tagOptions, id: \.tag.id) { option in
-                                libraryTagChip(option.tag, count: option.count)
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
-            }
 
             Rectangle()
                 .fill(MangoTheme.divider)
@@ -160,19 +130,6 @@ struct LibraryPane: View {
         } message: { canvas in
             Text("永久删除会移除这张画布上的 \(model.store.blocks(in: canvas.id).count) 个内容块与全部关系，无法撤销。")
         }
-        .alert("重命名标签", isPresented: Binding(
-            get: { renamingTag != nil },
-            set: { if !$0 { renamingTag = nil } }
-        )) {
-            TextField("标签名称", text: $tagRenameText)
-            Button("取消", role: .cancel) { renamingTag = nil }
-            Button("保存") {
-                if let tag = renamingTag { model.renameTag(tag.id, to: tagRenameText) }
-                renamingTag = nil
-            }
-        } message: {
-            Text("重命名会同步更新所有使用该标签的画布；同名冲突会被拒绝。")
-        }
     }
 
     // MARK: - 搜索
@@ -220,58 +177,12 @@ struct LibraryPane: View {
         .buttonStyle(.plain)
     }
 
-    private func libraryTagChip(_ tag: Tag, count: Int) -> some View {
-        let selected = model.libraryTag == tag.id
-        return Button {
-            model.libraryTag = selected ? nil : tag.id
-        } label: {
-            Text("\(tag.name) \(count)")
-                .font(MangoType.meta)
-                .monospacedDigit()
-                .padding(.horizontal, 8)
-                .frame(height: 22)
-                .background(
-                    Capsule().fill(selected ? MangoTheme.accentSoft : MangoTheme.inputWell)
-                )
-                .overlay(
-                    Capsule().strokeBorder(selected ? MangoTheme.accent : Color.clear,
-                                           lineWidth: MangoTheme.Metric.hairline)
-                )
-                .foregroundStyle(selected ? MangoTheme.accentAction : MangoTheme.textSecondary)
-        }
-        .buttonStyle(.plain)
-        .help(selected ? "点击取消标签筛选" : "只显示带这个标签的画布")
-        .contextMenu {
-            Button("重命名…") {
-                tagRenameText = tag.name
-                renamingTag = tag
-            }
-            let others = allTags.filter { $0.id != tag.id }
-            if !others.isEmpty {
-                Menu("合并到…") {
-                    ForEach(others) { target in
-                        Button(target.name) {
-                            model.mergeTag(tag.id, into: target.id)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private var allTags: [Tag] {
-        model.store.state.tags.values.sorted { $0.name < $1.name }
-    }
-
     /// 命中范围：画布标题 + 标签名（块内容的全文检索要等 P4 的 FTS5）。
     private var visibleCanvases: [CanvasModel] {
         let keyword = search.trimmingCharacters(in: .whitespaces)
         return model.store.canvases(includingArchived: true)
             .filter { showArchived ? $0.archived : !$0.archived }
             .filter { canvas in
-                if let tag = model.libraryTag, !model.store.tags(of: canvas.id).contains(where: { $0.id == tag }) {
-                    return false
-                }
                 guard !keyword.isEmpty else { return true }
                 if canvas.title.localizedCaseInsensitiveContains(keyword) { return true }
                 return model.store.tags(of: canvas.id).contains {
