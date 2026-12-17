@@ -97,15 +97,15 @@ extension CanvasState {
                 guard var block = blocks[update.id] else { continue }
                 block.z = update.z
                 blocks[update.id] = block
-                touch(block.canvasID, at: event.ts)
             }
 
         case .blockFrames(let updates):
+            // 只动版面（拖位置 / 视图量高）不算内容更新：不碰 updatedAt，
+            // 否则点一下画布列表、视图量高写回 frame，更新时间就变成「刚刚」。
             for update in updates {
                 guard var block = blocks[update.id] else { continue }
                 block.frame = update.frame
                 blocks[update.id] = block
-                touch(block.canvasID, at: event.ts)
             }
 
         case .blockDelete(let ids):
