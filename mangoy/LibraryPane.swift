@@ -4,6 +4,7 @@ import MangoYCore
 /// 左栏：画布库。P1.4 补齐搜索、重命名、复制、归档/恢复、永久删除。
 struct LibraryPane: View {
     @EnvironmentObject private var model: WorkspaceModel
+    @Environment(\.openSettings) private var openSettings
     @State private var search = ""
     @State private var showArchived = false
     @State private var renaming: CanvasID?
@@ -56,7 +57,7 @@ struct LibraryPane: View {
                 .frame(height: MangoTheme.Metric.hairline)
 
             ScrollView {
-                LazyVStack(spacing: 2) {
+                LazyVStack(spacing: 3) {
                     ForEach(visibleCanvases) { canvas in
                         row(canvas)
                     }
@@ -85,17 +86,21 @@ struct LibraryPane: View {
             Rectangle()
                 .fill(MangoTheme.divider)
                 .frame(height: MangoTheme.Metric.hairline)
-            HStack(spacing: 4) {
-                bottomTab("图谱", systemImage: "circle.dashed", active: model.mode == .graph) {
-                    model.setMode(.graph)
+            HStack(spacing: 0) {
+                Spacer()
+                Button {
+                    openSettings()
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(MangoType.ui)
+                        .foregroundStyle(MangoTheme.textSecondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(RoundedRectangle(cornerRadius: MangoTheme.Radius.md))
                 }
-                .help("知识图谱（⌃2）")
-                bottomTab("全局搜索", systemImage: "magnifyingglass", active: model.mode == .search) {
-                    model.openGlobalSearch()
-                }
-                .help("搜索所有画布（⌘⇧F）")
+                .buttonStyle(.plain)
+                .help("设置（⌘,）")
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 10)
             .padding(.vertical, 6)
         }
         .background(MangoTheme.bgSidebar)
@@ -160,23 +165,6 @@ struct LibraryPane: View {
             .strokeBorder(MangoTheme.border, lineWidth: MangoTheme.Metric.hairline))
     }
 
-    private func bottomTab(_ title: String, systemImage: String, active: Bool,
-                           action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: systemImage).font(MangoType.ui)
-                Text(title).font(MangoType.ui)
-            }
-            .foregroundStyle(active ? MangoTheme.accentAction : MangoTheme.textSecondary)
-            .frame(maxWidth: .infinity)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: MangoTheme.Radius.md)
-                .fill(active ? MangoTheme.selected : Color.clear))
-            .contentShape(RoundedRectangle(cornerRadius: MangoTheme.Radius.md))
-        }
-        .buttonStyle(.plain)
-    }
-
     /// 命中范围：画布标题 + 标签名（块内容的全文检索要等 P4 的 FTS5）。
     private var visibleCanvases: [CanvasModel] {
         let keyword = search.trimmingCharacters(in: .whitespaces)
@@ -194,62 +182,108 @@ struct LibraryPane: View {
     private func row(_ canvas: CanvasModel) -> some View {
         let isSelected = model.selectedCanvas == canvas.id
         let count = model.store.blocks(in: canvas.id).count
-        return Button {
-            model.open(canvas.id)
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(canvas.title)
-                        .font(MangoType.body)
-                        .foregroundStyle(MangoTheme.textPrimary)
-                        .lineLimit(1)
-                    if canvas.archived {
-                        Image(systemName: "archivebox")
-                            .font(MangoType.micro)
-                            .foregroundStyle(MangoTheme.textTertiary)
+        let tags = model.store.tags(of: canvas.id)
+        let hovered = hoveredCanvas == canvas.id
+        return HStack(spacing: 2) {
+            Button {
+                model.open(canvas.id)
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 4) {
+                        Text(canvas.title)
+                            .font(MangoType.body)
+                            .fontWeight(.medium)
+                            .foregroundStyle(MangoTheme.textPrimary)
+                            .lineLimit(1)
+                        if canvas.archived {
+                            Image(systemName: "archivebox")
+                                .font(MangoType.micro)
+                                .foregroundStyle(MangoTheme.textMuted)
+                        }
                     }
-                    Spacer(minLength: 0)
+                    HStack(spacing: 8) {
+                        metaStat("square.stack", "\(count)", help: "\(count) 个内容块")
+                        if !tags.isEmpty {
+                            metaStat("tag", "\(tags.count)", help: "\(tags.count) 个标签")
+                        }
+                        metaStat("clock", Self.relative(canvas.updatedAt),
+                                 help: "更新于 \(Self.relative(canvas.updatedAt))")
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(MangoTheme.textMuted)
                 }
-                Text("\(count) 个内容块 · \(Self.relative(canvas.updatedAt))")
-                    .font(MangoType.meta)
-                    .foregroundStyle(MangoTheme.textTertiary)
-                    .monospacedDigit()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 5)
-            .padding(.horizontal, 8)
-            .background(
-                RoundedRectangle(cornerRadius: MangoTheme.Radius.md)
-                    .fill(isSelected ? MangoTheme.selected
-                          : (hoveredCanvas == canvas.id ? MangoTheme.hover : Color.clear))
-            )
-            .overlay(alignment: .leading) {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(MangoTheme.accent)
-                        .frame(width: 3, height: 18)
-                }
+            .buttonStyle(.plain)
+
+            Menu {
+                rowMenu(canvas)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(MangoType.ui)
+                    .foregroundStyle(hovered ? MangoTheme.textPrimary : MangoTheme.textSecondary)
+                    .frame(width: 24, height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6)
+                        .fill(hovered ? MangoTheme.hover : Color.clear))
+                    .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .opacity(isSelected || hovered ? 1 : 0)
+            .allowsHitTesting(isSelected || hovered)
+            .help("更多操作")
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, 8)
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .background(
+            RoundedRectangle(cornerRadius: MangoTheme.Radius.md)
+                .fill(isSelected ? MangoTheme.selected
+                      : (hovered ? MangoTheme.hover : Color.clear))
+        )
+        .overlay(alignment: .leading) {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(MangoTheme.accent)
+                    .frame(width: 3, height: 20)
+            }
+        }
         .onHover { hovering in
             hoveredCanvas = hovering ? canvas.id : nil
         }
         .contextMenu {
-            Button("重命名…") {
-                renameText = canvas.title
-                renaming = canvas.id
-            }
-            Button("复制一份") { model.duplicate(canvas.id) }
-            Divider()
-            if canvas.archived {
-                Button("取消归档") { model.setArchived(canvas.id, false) }
-            } else {
-                Button("移到归档") { model.setArchived(canvas.id, true) }
-            }
-            Button("删除…", role: .destructive) { pendingDelete = canvas }
+            rowMenu(canvas)
         }
+    }
+
+    /// 列表行里的统计项：小图标 + 数字/时间，悬浮给文字说明（不占版面）
+    private func metaStat(_ symbol: String, _ text: String, help: String) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: symbol)
+                .font(MangoType.micro)
+            Text(text)
+                .font(MangoType.meta)
+                .monospacedDigit()
+        }
+        .help(help)
+    }
+
+    @ViewBuilder
+    private func rowMenu(_ canvas: CanvasModel) -> some View {
+        Button("重命名…") {
+            renameText = canvas.title
+            renaming = canvas.id
+        }
+        Button("复制一份") { model.duplicate(canvas.id) }
+        Divider()
+        if canvas.archived {
+            Button("取消归档") { model.setArchived(canvas.id, false) }
+        } else {
+            Button("移到归档") { model.setArchived(canvas.id, true) }
+        }
+        Button("删除…", role: .destructive) { pendingDelete = canvas }
     }
 
     /// 中文短格式。系统 RelativeDateTimeFormatter 会输出 "in 0 sec." 这种英文未来时，混排很难看。
